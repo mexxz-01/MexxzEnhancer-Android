@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Dark obsidian squircle plate -->
+    <path
+        android:fillColor="#0E121B"
+        android:pathData="M26,18 L82,18 Q90,18 90,26 L90,82 Q90,90 82,90 L26,90 Q18,90 18,82 L18,26 Q18,18 26,18 Z" />
+
+    <!-- Subtle inner metallic bezel -->
+    <path
+        android:pathData="M27,19.5 L81,19.5 Q88.5,19.5 88.5,27 L88.5,81 Q88.5,88.5 81,88.5 L27,88.5 Q19.5,88.5 19.5,81 L19.5,27 Q19.5,19.5 27,19.5 Z"
+        android:strokeWidth="1.4"
+        android:strokeColor="#1F293D" />
+
+    <!-- Left shutter ribbon (Cyan -> Emerald) -->
+    <path android:pathData="M29,73 L29,35 L40,35 L54,53 L47,63 L39,52 L39,73 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="29"
+                android:startY="35"
+                android:endX="54"
+                android:endY="73"
+                android:type="linear">
+                <item android:offset="0.0" android:color="#00E5FF" />
+                <item android:offset="1.0" android:color="#28E07B" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Right interlocking blade (Electric Violet -> Cyan) -->
+    <path android:pathData="M79,73 L69,73 L69,52 L54,71 L49,64 L68,35 L79,35 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:startX="49"
+                android:startY="73"
+                android:endX="79"
+                android:endY="35"
+                android:type="linear">
+                <item android:offset="0.0" android:color="#A78BFA" />
+                <item android:offset="0.55" android:color="#38BDF8" />
+                <item android:offset="1.0" android:color="#00E5FF" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Sharp center aperture notch -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M54,42 L57.5,47.5 L54,52.5 L50.5,47.5 Z" />
+</vector>
