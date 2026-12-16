@@ -24,8 +24,17 @@ android {
         applicationId = "com.mexxz.enhancer"
         minSdk = 24
         targetSdk = 35
-        versionCode = 42
-        versionName = "4.1.0"
+        versionCode = 43
+        versionName = "4.2.0"
+
+        val googleCid = (keystoreProps.getProperty("MEXXZ_GOOGLE_CLIENT_ID")
+            ?: project.findProperty("MEXXZ_GOOGLE_CLIENT_ID")?.toString() ?: "")
+            .replace("\"", "")
+        val discordCid = (keystoreProps.getProperty("MEXXZ_DISCORD_CLIENT_ID")
+            ?: project.findProperty("MEXXZ_DISCORD_CLIENT_ID")?.toString() ?: "")
+            .replace("\"", "")
+        buildConfigField("String", "GOOGLE_OAUTH_CLIENT_ID", "\"$googleCid\"")
+        buildConfigField("String", "DISCORD_OAUTH_CLIENT_ID", "\"$discordCid\"")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -183,6 +192,11 @@ dependencies {
     implementation(libs.mlkit.selfie.segmentation)
     implementation(libs.mlkit.face.detection)
     implementation(libs.onnxruntime.android)
+
+    implementation(libs.androidx.browser)
+    implementation(libs.androidx.credentials)
+    implementation(libs.androidx.credentials.play)
+    implementation(libs.googleid)
 
     testImplementation(libs.junit)
     testImplementation(libs.org.json)

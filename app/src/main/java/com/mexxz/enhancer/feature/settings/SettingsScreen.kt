@@ -21,6 +21,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.AlertDialog
@@ -63,10 +64,12 @@ import kotlin.math.roundToInt
 @Composable
 fun SettingsScreen(
     vm: StudioViewModel,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    onOpenAuth: () -> Unit = {}
 ) {
     val ctx = LocalContext.current
     val prefs by vm.prefs.collectAsState()
+    val authState by vm.authState.collectAsState()
     val cacheBytes by vm.cacheSizeBytes.collectAsState()
     val updateState by vm.updateState.collectAsState()
     var legalDialog by remember { mutableStateOf<String?>(null) }
@@ -84,6 +87,45 @@ fun SettingsScreen(
                 Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = MexxzFg)
             }
             Text("Studio Settings", color = MexxzFg, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold)
+        }
+
+        // Account & Sign-In Card (Google / Discord / Guest)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(MexxzPanelAlt)
+                .border(1.dp, MexxzLine, RoundedCornerShape(14.dp))
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            val s = authState.session
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Icon(Icons.Default.Person, contentDescription = null, tint = MexxzCyan)
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        if (s != null) "${s.displayName} (${s.provider.label})" else "Not Signed In",
+                        color = MexxzFg,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        s?.email?.ifBlank { s.username } ?: "Connect Google or Discord account",
+                        color = MexxzDim,
+                        fontSize = 11.sp
+                    )
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = onOpenAuth, modifier = Modifier.weight(1f)) {
+                    Text(if (s == null) "Sign In (Google / Discord)" else "Manage Account", fontSize = 11.sp)
+                }
+                if (s != null) {
+                    OutlinedButton(onClick = { vm.signOut() }) {
+                        Text("Sign Out", color = MexxzCrit, fontSize = 11.sp)
+                    }
+                }
+            }
         }
 
         // Export Defaults

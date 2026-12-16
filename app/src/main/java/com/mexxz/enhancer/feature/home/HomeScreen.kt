@@ -1,5 +1,6 @@
 package com.mexxz.enhancer.feature.home
 
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -31,6 +32,7 @@ import androidx.compose.material.icons.filled.Face
 import androidx.compose.material.icons.filled.FilterVintage
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Movie
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Photo
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Settings
@@ -54,6 +56,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.mexxz.enhancer.BuildConfig
+import com.mexxz.enhancer.core.auth.AuthProvider
+import com.mexxz.enhancer.core.auth.AuthUserSession
 import com.mexxz.enhancer.core.data.DraftEntity
 import com.mexxz.enhancer.core.model.DraftPersistenceCodec
 import com.mexxz.enhancer.core.model.StudioTemplatePreset
@@ -83,6 +87,8 @@ enum class HomeQuickTool(val title: String, val icon: ImageVector, val accent: C
 fun HomeScreen(
     drafts: List<DraftEntity>,
     isPro: Boolean,
+    authSession: AuthUserSession?,
+    avatarBitmap: Bitmap?,
     socLabel: String,
     hasActiveEditorSession: Boolean,
     onPickMedia: (HomeQuickTool?) -> Unit,
@@ -92,6 +98,7 @@ fun HomeScreen(
     onDuplicateDraft: (DraftEntity) -> Unit,
     onDeleteDraft: (DraftEntity) -> Unit,
     onOpenPaywall: () -> Unit,
+    onOpenAuth: () -> Unit,
     onOpenSettings: () -> Unit
 ) {
     Column(
@@ -113,6 +120,42 @@ fun HomeScreen(
                 Text("Mexxz Enhancer", color = MexxzFg, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold)
                 Text("v${BuildConfig.VERSION_NAME} · $socLabel", color = MexxzDim, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
             }
+
+            // Account / Login Pill (Google / Discord / Guest)
+            val accAccent = when (authSession?.provider) {
+                AuthProvider.GOOGLE -> MexxzCyan
+                AuthProvider.DISCORD -> Color(0xFF5865F2)
+                else -> MexxzDim
+            }
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(18.dp))
+                    .background(MexxzPanelAlt)
+                    .border(1.dp, accAccent.copy(alpha = 0.65f), RoundedCornerShape(18.dp))
+                    .clickable { onOpenAuth() }
+                    .padding(horizontal = 8.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                if (avatarBitmap != null) {
+                    Image(
+                        bitmap = avatarBitmap.asImageBitmap(),
+                        contentDescription = "Account",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier.size(18.dp).clip(CircleShape)
+                    )
+                } else {
+                    Icon(Icons.Default.Person, contentDescription = "Account", tint = accAccent, modifier = Modifier.size(15.dp))
+                }
+                Text(
+                    authSession?.displayName?.split(' ')?.firstOrNull()?.take(8) ?: "Sign In",
+                    color = MexxzFg,
+                    fontSize = 10.sp,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+
+            Spacer(Modifier.width(6.dp))
 
             Row(
                 modifier = Modifier

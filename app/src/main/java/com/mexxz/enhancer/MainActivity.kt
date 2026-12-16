@@ -26,6 +26,7 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import com.mexxz.enhancer.core.model.StudioTemplatePreset
+import com.mexxz.enhancer.feature.auth.AuthScreen
 import com.mexxz.enhancer.feature.editor.EditorScreen
 import com.mexxz.enhancer.feature.editor.StudioViewModel
 import com.mexxz.enhancer.feature.export.ExportScreen
@@ -85,6 +86,8 @@ class MainActivity : ComponentActivity() {
                 val gpu by vm.gpuCaps.collectAsState()
                 val activeMedia by vm.activeMedia.collectAsState()
                 val updateState by vm.updateState.collectAsState()
+                val authState by vm.authState.collectAsState()
+                val avatarBmp by vm.avatarBitmap.collectAsState()
 
                 if (pendingNavigateToEditor) {
                     pendingNavigateToEditor = false
@@ -105,6 +108,8 @@ class MainActivity : ComponentActivity() {
                             HomeScreen(
                                 drafts = drafts,
                                 isPro = entitlement.isPro,
+                                authSession = authState.session,
+                                avatarBitmap = avatarBmp,
                                 socLabel = gpu?.socModel ?: "Adreno GLES3",
                                 hasActiveEditorSession = activeMedia != null,
                                 onPickMedia = { quickTool ->
@@ -139,7 +144,15 @@ class MainActivity : ComponentActivity() {
                                 onDuplicateDraft = { vm.duplicateDraft(it) },
                                 onDeleteDraft = { vm.deleteDraft(it.id) },
                                 onOpenPaywall = { navController.navigate("paywall") },
+                                onOpenAuth = { navController.navigate("auth") },
                                 onOpenSettings = { navController.navigate("settings") }
+                            )
+                        }
+
+                        composable("auth") {
+                            AuthScreen(
+                                vm = vm,
+                                onClose = { navController.popBackStack() }
                             )
                         }
 
@@ -173,7 +186,8 @@ class MainActivity : ComponentActivity() {
                         composable("settings") {
                             SettingsScreen(
                                 vm = vm,
-                                onBack = { navController.popBackStack() }
+                                onBack = { navController.popBackStack() },
+                                onOpenAuth = { navController.navigate("auth") }
                             )
                         }
                     }
@@ -198,6 +212,12 @@ class MainActivity : ComponentActivity() {
 
     private fun dispatchIncomingIntent(intent: Intent?) {
         if (intent == null) return
+        if (intent.action == Intent.ACTION_VIEW) {
+            val d = intent.data
+            if (d != null && vm.handleAuthRedirect(d)) {
+                return
+            }
+        }
         val uri: Uri? = when (intent.action) {
             Intent.ACTION_SEND -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                 intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
@@ -207,7 +227,7 @@ class MainActivity : ComponentActivity() {
             }
             Intent.ACTION_VIEW -> {
                 val d = intent.data
-                if (d != null && !d.scheme.equals("mexxz", ignoreCase = true)) d else null
+                if (d != null && !d.scheme.equals("mexxz", ignoreCase = true) && !d.scheme.equals("com.mexxz.enhancer", ignoreCase = true)) d else null
             }
             else -> null
         }

@@ -40,12 +40,13 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
 
-            <!-- Deep links: mexxz://home, mexxz://edit, mexxz://ai-master -->
+            <!-- Deep links & OAuth redirects: mexxz://home, mexxz://auth/discord, com.mexxz.enhancer:/oauth2redirect -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="mexxz" />
+                <data android:scheme="com.mexxz.enhancer" />
             </intent-filter>
 
             <!-- External Share -> Edit Photo or Video in Mexxz Enhancer -->

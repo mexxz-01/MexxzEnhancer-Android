@@ -20,6 +20,8 @@ import com.mexxz.enhancer.app.AppUpdater
 import com.mexxz.enhancer.app.DiagnosticsExporter
 import com.mexxz.enhancer.app.FormatPresets
 import com.mexxz.enhancer.app.GpuCapabilityProbe
+import com.mexxz.enhancer.core.auth.AuthManager
+import com.mexxz.enhancer.core.auth.AuthUiState
 import com.mexxz.enhancer.core.billing.BillingManager
 import com.mexxz.enhancer.core.billing.BillingProductOffer
 import com.mexxz.enhancer.core.billing.EntitlementRepository
@@ -89,6 +91,7 @@ class StudioViewModel @Inject constructor(
     private val catalogRepo: EffectCatalogRepository,
     private val billingManager: BillingManager,
     private val entitlementRepo: EntitlementRepository,
+    private val authManager: AuthManager,
     private val json: Json
 ) : AndroidViewModel(app) {
 
@@ -168,6 +171,8 @@ class StudioViewModel @Inject constructor(
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), UserPreferences())
 
     val entitlement: StateFlow<EntitlementState> = entitlementRepo.entitlement
+    val authState: StateFlow<AuthUiState> = authManager.authState
+    val avatarBitmap: StateFlow<Bitmap?> = authManager.avatarBitmap
     val billingOffers: StateFlow<List<BillingProductOffer>> = billingManager.offers
     val effectsCatalog: StateFlow<List<RemoteEffectDto>> = catalogRepo.catalog
     val downloadStates: StateFlow<Map<String, BundleDownloadState>> = catalogRepo.downloadStates
@@ -881,6 +886,21 @@ class StudioViewModel @Inject constructor(
     fun restorePurchases() {
         billingManager.restorePurchases(silent = false)
     }
+
+    fun startGoogleSignIn(activity: Activity) = authManager.startGoogleSignIn(activity)
+
+    fun startDiscordSignIn(activity: Activity) = authManager.startDiscordSignIn(activity)
+
+    fun updateOAuthConfig(googleClientId: String, discordClientId: String) =
+        authManager.updateOAuthConfig(googleClientId, discordClientId)
+
+    fun refreshAuthSession() = authManager.refreshSession()
+
+    fun signInAsGuest(name: String = "Mexxz Creator") = authManager.signInAsGuest(name)
+
+    fun signOut() = authManager.signOut()
+
+    fun handleAuthRedirect(uri: Uri): Boolean = authManager.handleRedirectUri(uri)
 
     fun updateExportDefaults(res: String, fps: Int, tier: String, codec: String) {
         viewModelScope.launch { prefsRepo.updateExportDefaults(res, fps, tier, codec) }
