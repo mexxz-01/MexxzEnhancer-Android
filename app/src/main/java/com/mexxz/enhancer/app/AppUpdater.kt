@@ -98,12 +98,28 @@ object AppUpdater {
         val targetName = update.apkName.ifBlank { "MexxzEnhancer-${update.tagName}-By-Mexxz.apk" }
         val destFile = File(updatesDir, targetName)
 
-        val conn = (URL(update.apkDownloadUrl).openConnection() as HttpURLConnection).apply {
-            requestMethod = "GET"
-            instanceFollowRedirects = true
-            connectTimeout = 15_000
-            readTimeout = 30_000
-            setRequestProperty("User-Agent", "MexxzEnhancer-Android/${BuildConfig.VERSION_NAME}")
+        var currentUrl = update.apkDownloadUrl
+        var redirects = 0
+        var conn: HttpURLConnection
+        while (true) {
+            conn = (URL(currentUrl).openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                instanceFollowRedirects = false
+                connectTimeout = 15_000
+                readTimeout = 30_000
+                setRequestProperty("User-Agent", "MexxzEnhancer-Android/${BuildConfig.VERSION_NAME}")
+            }
+            val code = conn.responseCode
+            if (code in 300..308 && code != 304) {
+                val loc = conn.getHeaderField("Location")
+                conn.disconnect()
+                if (loc.isNullOrBlank() || ++redirects > 6) {
+                    error("Too many redirects while downloading APK")
+                }
+                currentUrl = URL(URL(currentUrl), loc).toString()
+            } else {
+                break
+            }
         }
 
         try {
