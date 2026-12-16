@@ -6,7 +6,22 @@ import com.mexxz.enhancer.core.billing.EntitlementStore
 import com.mexxz.enhancer.core.billing.SubscriptionPlanId
 import com.mexxz.enhancer.core.data.UndoRedoManager
 import com.mexxz.enhancer.core.gl.LutCubeParser
+import com.mexxz.enhancer.core.model.AdjustmentParams
+import com.mexxz.enhancer.core.model.AiSmartParams
+import com.mexxz.enhancer.core.model.AudioParams
+import com.mexxz.enhancer.core.model.BitrateTier
+import com.mexxz.enhancer.core.model.CodecChoice
+import com.mexxz.enhancer.core.model.DraftPersistenceCodec
+import com.mexxz.enhancer.core.model.ExportFpsPreset
+import com.mexxz.enhancer.core.model.ExportResPreset
+import com.mexxz.enhancer.core.model.LutFilterParams
+import com.mexxz.enhancer.core.model.OverlayParams
+import com.mexxz.enhancer.core.model.StudioEditState
+import com.mexxz.enhancer.core.model.StudioTemplates
+import com.mexxz.enhancer.core.model.VfxParams
+import com.mexxz.enhancer.core.model.estimateExportVideoMb
 import com.mexxz.enhancer.core.network.ZipBundleValidator
+import com.mexxz.enhancer.model.ScaleAspectMode
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -120,5 +135,39 @@ class StudioCoreTests {
 
         val revoked = logic.revokeIfNoPurchasesFound()
         assertFalse(revoked.isPro)
+    }
+
+    @Test
+    fun draftPersistenceCodec_preservesFullV2AndReadsLegacyV1() {
+        val original = StudioEditState(
+            adjustments = AdjustmentParams.AUTO_ENHANCE.copy(exposure = 0.25f, tint = -0.15f),
+            lut = LutFilterParams("cyber_neon", "Cyber Neon", 0.77f),
+            vfx = VfxParams(bloom = 0.35f, glitch = 0.2f, filmGrain = 0.15f),
+            ai = AiSmartParams(superRes2x = true, portraitBlur = 0.4f, faceRetouch = 0.6f),
+            audio = AudioParams(volumeGain = 1.4f, voiceClarity = 0.8f, muted = false),
+            overlay = OverlayParams(watermarkEnabled = true, watermarkText = "MEXXZ 4K", posX = 0.16f, posY = 0.12f, scale = 1.25f),
+            aspectMode = ScaleAspectMode.RATIO_9_16,
+            trimStartMs = 1500L,
+            trimEndMs = 9500L
+        )
+        val encoded = DraftPersistenceCodec.encode(original)
+        val decoded = DraftPersistenceCodec.decode(encoded, 1500L, 9500L)
+        assertEquals(original, decoded)
+
+        val v1Json = """{"intensity":0.9,"sharpness":0.6,"denoise":0.25,"contrast":1.1,"saturation":1.2,"warmth":0.1,"lutId":"moody_film","lutIntensity":0.7}"""
+        val decodedLegacy = DraftPersistenceCodec.decode(v1Json, 500L, 4000L)
+        assertEquals("moody_film", decodedLegacy.lut.selectedId)
+        assertEquals(0.9f, decodedLegacy.adjustments.intensity, 0.001f)
+        assertEquals(500L, decodedLegacy.trimStartMs)
+        assertEquals(4000L, decodedLegacy.trimEndMs)
+    }
+
+    @Test
+    fun templatesAndExportSizeEstimate_workAccurately() {
+        assertTrue(StudioTemplates.PRESETS.size >= 6)
+        val mbHevc = estimateExportVideoMb(1080, 1920, ExportResPreset.UHD_4K, ExportFpsPreset.FPS_60, BitrateTier.HIGH, CodecChoice.HEVC, 10_000L)
+        val mbH264 = estimateExportVideoMb(1080, 1920, ExportResPreset.UHD_4K, ExportFpsPreset.FPS_60, BitrateTier.HIGH, CodecChoice.H264, 10_000L)
+        assertTrue(mbHevc > 10.0)
+        assertTrue(mbH264 > mbHevc)
     }
 }

@@ -48,12 +48,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.app.ShareCompat
+import com.mexxz.enhancer.app.FormatPresets
 import com.mexxz.enhancer.core.model.BitrateTier
 import com.mexxz.enhancer.core.model.CodecChoice
 import com.mexxz.enhancer.core.model.ExportFpsPreset
 import com.mexxz.enhancer.core.model.ExportResPreset
 import com.mexxz.enhancer.core.model.PhotoExportFormat
 import com.mexxz.enhancer.core.model.StudioMediaKind
+import com.mexxz.enhancer.core.model.estimateExportVideoMb
 import com.mexxz.enhancer.feature.editor.StudioViewModel
 import com.mexxz.enhancer.ui.components.ProPillBadge
 import com.mexxz.enhancer.ui.components.StudioSlider
@@ -88,13 +90,35 @@ fun ExportScreen(
     val isVideo = item?.kind == StudioMediaKind.VIDEO
     val prog = if (isVideo) vidProg else photoProg
 
+    val cropRect = if (item != null) FormatPresets.computeCropRect(item.width, item.height, edit.aspectMode) else intArrayOf(0, 0, 1080, 1920)
+    val effW = cropRect[2].coerceAtLeast(2)
+    val effH = cropRect[3].coerceAtLeast(2)
+    val activeDurMs = if (item != null && isVideo) {
+        val tEnd = if (edit.trimEndMs > edit.trimStartMs) edit.trimEndMs else item.durationMs
+        (tEnd - edit.trimStartMs).coerceAtLeast(500L)
+    } else 1000L
+
+    val outDimLabel = if (item != null && isVideo) {
+        val short = min(effW, effH).toFloat().coerceAtLeast(1f)
+        val scale = cfg.resPreset.shortSidePx.toFloat() / short
+        val ow = FormatPresets.even((effW * scale).roundToInt()).coerceAtMost(4096)
+        val oh = FormatPresets.even((effH * scale).roundToInt()).coerceAtMost(4096)
+        "${ow}×${oh}"
+    } else if (item != null) {
+        val m = if (edit.ai.superRes2x) 2 else 1
+        "${(effW * m).coerceAtMost(4096)}×${(effH * m).coerceAtMost(4096)}"
+    } else "—"
+
     val estOutMb = if (item != null && isVideo) {
-        val short = min(item.width, item.height).coerceAtLeast(1)
-        val scale = cfg.resPreset.shortSidePx.toDouble() / short.toDouble()
-        val px = (item.width * scale) * (item.height * scale)
-        val bps = px * cfg.fpsPreset.fps * cfg.bitrateTier.bpp * if (cfg.codec == CodecChoice.HEVC) 0.72 else 1.0
-        val durSec = (item.durationMs / 1000.0).coerceAtLeast(1.0)
-        (bps / 8.0) * durSec / (1024.0 * 1024.0)
+        estimateExportVideoMb(
+            width = effW,
+            height = effH,
+            resPreset = cfg.resPreset,
+            fpsPreset = cfg.fpsPreset,
+            bitrateTier = cfg.bitrateTier,
+            codec = cfg.codec,
+            durationMs = activeDurMs
+        )
     } else 4.2
 
     Column(
@@ -213,9 +237,13 @@ fun ExportScreen(
             }
 
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text("Target Dimensions", color = MexxzDim, fontSize = 12.sp)
+                Text(outDimLabel, color = MexxzFg, fontSize = 12.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold)
+            }
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                 Text("Estimated File Size", color = MexxzDim, fontSize = 12.sp)
                 Text(
-                    if (isVideo) "~%.1f MB".format(estOutMb) else if (edit.ai.superRes2x) "2× Super-Res HD" else "Full Native Res",
+                    if (isVideo) "~%.1f MB (${(activeDurMs / 1000.0).roundToInt()}s)".format(estOutMb) else if (edit.ai.superRes2x) "2× Super-Res HD" else "Full Native Res",
                     color = MexxzCyan,
                     fontSize = 12.sp,
                     fontFamily = FontFamily.Monospace,

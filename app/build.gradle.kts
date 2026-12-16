@@ -24,8 +24,8 @@ android {
         applicationId = "com.mexxz.enhancer"
         minSdk = 24
         targetSdk = 35
-        versionCode = 41
-        versionName = "4.0.1"
+        versionCode = 42
+        versionName = "4.1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -38,7 +38,15 @@ android {
 
         externalNativeBuild {
             cmake {
-                cppFlags += listOf("-std=c++20", "-O3", "-ffast-math", "-fvisibility=hidden")
+                cppFlags += listOf(
+                    "-std=c++20",
+                    "-O3",
+                    "-ffast-math",
+                    "-fvisibility=hidden",
+                    "-D_FORTIFY_SOURCE=2",
+                    "-fstack-protector-strong",
+                    "-mbranch-protection=standard"
+                )
                 arguments += listOf("-DANDROID_STL=c++_shared")
             }
         }

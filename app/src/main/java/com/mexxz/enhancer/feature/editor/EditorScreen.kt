@@ -2,9 +2,12 @@ package com.mexxz.enhancer.feature.editor
 
 import android.opengl.GLSurfaceView
 import androidx.annotation.OptIn
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
@@ -54,40 +57,43 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
+import com.mexxz.enhancer.app.FormatPresets
 import com.mexxz.enhancer.core.model.StudioMediaKind
+import com.mexxz.enhancer.core.model.StudioTemplates
 import com.mexxz.enhancer.core.network.BundleDownloadState
 import com.mexxz.enhancer.model.CompareMode
 import com.mexxz.enhancer.model.ScaleAspectMode
@@ -103,6 +109,7 @@ import com.mexxz.enhancer.ui.theme.MexxzLine
 import com.mexxz.enhancer.ui.theme.MexxzPanel
 import com.mexxz.enhancer.ui.theme.MexxzPanelAlt
 import kotlin.math.abs
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 private enum class EditorDockTab(val title: String, val icon: ImageVector) {
@@ -177,6 +184,20 @@ fun EditorScreen(
             Spacer(Modifier.weight(1f))
 
             media?.let { m ->
+                val cfg by vm.exportConfig.collectAsState()
+                val cropRect = FormatPresets.computeCropRect(m.width, m.height, edit.aspectMode)
+                val effW = cropRect[2].coerceAtLeast(2)
+                val effH = cropRect[3].coerceAtLeast(2)
+                val targetLabel = if (m.kind == StudioMediaKind.VIDEO) {
+                    val short = min(effW, effH).toFloat().coerceAtLeast(1f)
+                    val s = cfg.resPreset.shortSidePx.toFloat() / short
+                    val outW = FormatPresets.even((effW * s).roundToInt()).coerceAtMost(4096)
+                    val outH = FormatPresets.even((effH * s).roundToInt()).coerceAtMost(4096)
+                    "${effW}×${effH} → ${outW}×${outH}"
+                } else {
+                    val mult = if (edit.ai.superRes2x) 2 else 1
+                    "${effW * mult}×${effH * mult} · PHOTO"
+                }
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(8.dp))
@@ -185,7 +206,7 @@ fun EditorScreen(
                         .padding(horizontal = 8.dp, vertical = 4.dp)
                 ) {
                     Text(
-                        "${m.width}×${m.height}" + if (m.kind == StudioMediaKind.VIDEO) " · ${m.fps.roundToInt()}p" else " · PHOTO",
+                        targetLabel,
                         color = MexxzCyan,
                         fontSize = 10.sp,
                         fontFamily = FontFamily.Monospace,
@@ -375,9 +396,14 @@ fun EditorScreen(
             }
         }
 
-        // Video Playback & Scrub Bar
+        // CapCut-style Multi-Track Filmstrip Timeline & Trim Bar
         if (media?.kind == StudioMediaKind.VIDEO) {
-            VideoTransportBar(vm = vm, durationFallback = media?.durationMs ?: 0L)
+            CapCutTimelineDeck(
+                vm = vm,
+                edit = edit,
+                durationFallback = media?.durationMs ?: 0L,
+                onSelectTab = { selectedTab = it }
+            )
         }
 
         // Tool Inspector Dock Content
@@ -445,45 +471,267 @@ fun EditorScreen(
 }
 
 @Composable
-private fun VideoTransportBar(vm: StudioViewModel, durationFallback: Long) {
+private fun CapCutTimelineDeck(
+    vm: StudioViewModel,
+    edit: com.mexxz.enhancer.core.model.StudioEditState,
+    durationFallback: Long,
+    onSelectTab: (EditorDockTab) -> Unit
+) {
     val isPlaying by vm.isPlaying.collectAsState()
     val pos by vm.playbackPosMs.collectAsState()
     val dur by vm.playbackDurMs.collectAsState()
+    val thumbs by vm.timelineThumbs.collectAsState()
     val total = dur.coerceAtLeast(durationFallback).coerceAtLeast(1L)
 
-    Row(
+    val trimStart = edit.trimStartMs.coerceIn(0L, total - 300L)
+    val trimEnd = (if (edit.trimEndMs > trimStart + 250L) edit.trimEndMs else total).coerceIn(trimStart + 300L, total)
+    val isTrimmed = trimStart > 50L || trimEnd < total - 50L
+
+    Column(
         modifier = Modifier
             .fillMaxWidth()
             .background(MexxzPanel)
-            .padding(horizontal = 10.dp, vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp)
     ) {
-        IconButton(onClick = { vm.togglePlayPause() }, modifier = Modifier.size(32.dp)) {
-            Icon(
-                if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                contentDescription = "Play/Pause",
-                tint = MexxzFg
+        // Transport controls + timecode + trim status
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            IconButton(onClick = { vm.togglePlayPause() }, modifier = Modifier.size(30.dp)) {
+                Icon(
+                    if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                    contentDescription = "Play/Pause",
+                    tint = MexxzFg,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+            Text(
+                "${formatTimeMs(pos)} / ${formatTimeMs(total)}",
+                color = MexxzFg,
+                fontSize = 11.sp,
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.SemiBold
+            )
+            Spacer(Modifier.weight(1f))
+            if (isTrimmed) {
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(MexxzCyan.copy(alpha = 0.16f))
+                        .clickable { vm.setTrimRange(0L, total, pushUndo = true) }
+                        .padding(horizontal = 7.dp, vertical = 3.dp)
+                ) {
+                    Text(
+                        "TRIM ${formatTimeMs(trimStart)}–${formatTimeMs(trimEnd)} ×",
+                        color = MexxzCyan,
+                        fontSize = 9.sp,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            } else {
+                Text(
+                    "Drag ends to trim • Tap track to scrub",
+                    color = MexxzDim,
+                    fontSize = 9.sp
+                )
+            }
+        }
+
+        // Visual Filmstrip Track with IN/OUT Trim Handles + Playhead Needle
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(44.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .background(Color(0xFF0A0B0F))
+                .border(1.dp, MexxzLine, RoundedCornerShape(8.dp))
+        ) {
+            val density = LocalDensity.current
+            val trackWPx = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
+            val startFrac = (trimStart.toFloat() / total.toFloat()).coerceIn(0f, 0.98f)
+            val endFrac = (trimEnd.toFloat() / total.toFloat()).coerceIn(startFrac + 0.02f, 1f)
+            val playFrac = (pos.toFloat() / total.toFloat()).coerceIn(0f, 1f)
+
+            // Filmstrip keyframes
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .pointerInput(total, trackWPx) {
+                        detectTapGestures { off ->
+                            val frac = (off.x / trackWPx).coerceIn(0f, 1f)
+                            vm.seekTo((frac * total).toLong())
+                        }
+                    }
+                    .pointerInput(total, trackWPx) {
+                        detectHorizontalDragGestures { change, _ ->
+                            change.consume()
+                            val frac = (change.position.x / trackWPx).coerceIn(0f, 1f)
+                            vm.seekTo((frac * total).toLong())
+                        }
+                    }
+            ) {
+                if (thumbs.isNotEmpty()) {
+                    thumbs.forEach { bmp ->
+                        Image(
+                            bitmap = bmp.asImageBitmap(),
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.weight(1f).fillMaxHeight()
+                        )
+                    }
+                } else {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Brush.horizontalGradient(listOf(MexxzPanelAlt, MexxzLine.copy(alpha = 0.45f), MexxzPanelAlt))),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("Timeline", color = MexxzDim, fontSize = 10.sp)
+                    }
+                }
+            }
+
+            // Shaded trimmed-out areas
+            if (startFrac > 0.005f) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .width(maxWidth * startFrac)
+                        .background(Color(0xB306070A))
+                )
+            }
+            if (endFrac < 0.995f) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .fillMaxHeight()
+                        .width(maxWidth * (1f - endFrac))
+                        .background(Color(0xB306070A))
+                )
+            }
+
+            // Active trim border frame
+            val activeW = (maxWidth * (endFrac - startFrac)).coerceAtLeast(8.dp)
+            Box(
+                modifier = Modifier
+                    .graphicsLayer { translationX = startFrac * trackWPx }
+                    .width(activeW)
+                    .fillMaxHeight()
+                    .border(1.5.dp, MexxzCyan, RoundedCornerShape(6.dp))
+            )
+
+            // Left IN Handle
+            Box(
+                modifier = Modifier
+                    .graphicsLayer { translationX = (startFrac * trackWPx).coerceIn(0f, trackWPx - 28f) }
+                    .width(12.dp)
+                    .fillMaxHeight()
+                    .background(MexxzCyan, RoundedCornerShape(topStart = 6.dp, bottomStart = 6.dp))
+                    .pointerInput(total, trackWPx, trimEnd) {
+                        detectDragGestures { change, dragAmount ->
+                            change.consume()
+                            val deltaMs = ((dragAmount.x / trackWPx) * total).toLong()
+                            val nextStart = (edit.trimStartMs + deltaMs).coerceIn(0L, trimEnd - 300L)
+                            vm.setTrimRange(nextStart, trimEnd)
+                        }
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Box(Modifier.width(2.dp).height(16.dp).background(Color(0xFF041215)))
+            }
+
+            // Right OUT Handle
+            Box(
+                modifier = Modifier
+                    .graphicsLayer {
+                        val handleW = with(density) { 12.dp.toPx() }
+                        translationX = (endFrac * trackWPx - handleW).coerceIn(14f, trackWPx - handleW)
+                    }
+                    .width(12.dp)
+                    .fillMaxHeight()
+                    .background(MexxzCyan, RoundedCornerShape(topEnd = 6.dp, bottomEnd = 6.dp))
+                    .pointerInput(total, trackWPx, trimStart) {
+                        detectDragGestures { change, dragAmount ->
+                            change.consume()
+                            val deltaMs = ((dragAmount.x / trackWPx) * total).toLong()
+                            val nextEnd = (trimEnd + deltaMs).coerceIn(trimStart + 300L, total)
+                            vm.setTrimRange(trimStart, nextEnd)
+                        }
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Box(Modifier.width(2.dp).height(16.dp).background(Color(0xFF041215)))
+            }
+
+            // Vertical White Playhead Needle
+            Box(
+                modifier = Modifier
+                    .graphicsLayer { translationX = (playFrac * trackWPx - 2f).coerceIn(0f, trackWPx - 4f) }
+                    .width(2.5.dp)
+                    .fillMaxHeight()
+                    .background(Color.White)
             )
         }
-        Text(
-            formatTimeMs(pos),
-            color = MexxzFg,
-            fontSize = 10.sp,
-            fontFamily = FontFamily.Monospace
-        )
-        Slider(
-            value = pos.toFloat().coerceIn(0f, total.toFloat()),
-            onValueChange = { vm.seekTo(it.toLong()) },
-            valueRange = 0f..total.toFloat(),
-            colors = SliderDefaults.colors(thumbColor = MexxzCyan, activeTrackColor = MexxzCyan, inactiveTrackColor = MexxzLine),
-            modifier = Modifier.weight(1f).padding(horizontal = 8.dp).height(24.dp)
-        )
-        Text(
-            formatTimeMs(total),
-            color = MexxzDim,
-            fontSize = 10.sp,
-            fontFamily = FontFamily.Monospace
-        )
+
+        // Secondary Track Lanes (FX/Filter + Audio Waveform)
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            val fxSummary = buildString {
+                if (edit.lut.selectedId != "none") append("LUT: ${edit.lut.selectedName}") else append("Color: Natural")
+                if (edit.vfx.bloom > 0.02f || edit.vfx.glitch > 0.02f || edit.vfx.vhsRetro > 0.02f) append(" + VFX")
+            }
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(22.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(MexxzAiViolet.copy(alpha = 0.14f))
+                    .border(0.8.dp, MexxzAiViolet.copy(alpha = 0.45f), RoundedCornerShape(6.dp))
+                    .clickable { onSelectTab(EditorDockTab.FILTERS) }
+                    .padding(horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
+            ) {
+                Icon(Icons.Default.FilterVintage, contentDescription = null, tint = MexxzAiViolet, modifier = Modifier.size(12.dp))
+                Text(fxSummary, color = MexxzFg, fontSize = 9.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .height(22.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(MexxzEmerald.copy(alpha = 0.12f))
+                    .border(0.8.dp, MexxzEmerald.copy(alpha = 0.4f), RoundedCornerShape(6.dp))
+                    .clickable { onSelectTab(EditorDockTab.AUDIO) }
+                    .padding(horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Canvas(modifier = Modifier.width(34.dp).height(12.dp)) {
+                    val bars = listOf(0.4f, 0.85f, 0.6f, 1f, 0.5f, 0.75f, 0.35f)
+                    val bw = size.width / bars.size
+                    bars.forEachIndexed { i, amp ->
+                        val bh = if (edit.audio.muted) 2f else size.height * amp
+                        drawLine(
+                            color = if (edit.audio.muted) MexxzDim else MexxzEmerald,
+                            start = Offset(i * bw + bw / 2f, (size.height - bh) / 2f),
+                            end = Offset(i * bw + bw / 2f, (size.height + bh) / 2f),
+                            strokeWidth = 2.5f
+                        )
+                    }
+                }
+                Text(
+                    if (edit.audio.muted) "Audio Muted" else "Audio ${(edit.audio.volumeGain * 100).roundToInt()}%",
+                    color = MexxzFg,
+                    fontSize = 9.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
     }
 }
 
@@ -506,6 +754,25 @@ private fun EnhanceTab(
         }
         OutlinedButton(onClick = { vm.resetAdjustments() }) {
             Icon(Icons.Default.Refresh, contentDescription = "Reset", modifier = Modifier.size(15.dp))
+        }
+    }
+
+    Text("Quick Looks (CapCut Styles)", color = MexxzDim, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+    Row(
+        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        StudioTemplates.PRESETS.forEach { tpl ->
+            val c = Color(tpl.accentHex)
+            FilterChip(
+                selected = edit.lut.selectedId == tpl.state.lut.selectedId,
+                onClick = { vm.applyTemplatePreset(tpl) },
+                label = { Text(tpl.title, fontSize = 10.sp) },
+                colors = FilterChipDefaults.filterChipColors(
+                    selectedContainerColor = c.copy(alpha = 0.22f),
+                    selectedLabelColor = c
+                )
+            )
         }
     }
 
@@ -675,6 +942,25 @@ private fun EffectsTab(vm: StudioViewModel, edit: com.mexxz.enhancer.core.model.
             singleLine = true,
             modifier = Modifier.fillMaxWidth()
         )
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf(
+                "TL" to (0.16f to 0.12f),
+                "TR" to (0.84f to 0.12f),
+                "BL" to (0.16f to 0.88f),
+                "BR" to (0.84f to 0.88f)
+            ).forEach { (lbl, coords) ->
+                FilterChip(
+                    selected = abs(edit.overlay.posX - coords.first) < 0.05f && abs(edit.overlay.posY - coords.second) < 0.05f,
+                    onClick = {
+                        vm.updateEdit { it.copy(overlay = it.overlay.copy(posX = coords.first, posY = coords.second)) }
+                    },
+                    label = { Text(lbl, fontSize = 10.sp) }
+                )
+            }
+        }
+        StudioSlider("Overlay Scale", edit.overlay.scale, 0.4f..2.0f, MexxzAiViolet) { x ->
+            vm.updateEdit(false) { it.copy(overlay = it.overlay.copy(scale = x)) }
+        }
         StudioSlider("Overlay Opacity", edit.overlay.opacity, 0.1f..1f, MexxzCyan) { x ->
             vm.updateEdit(false) { it.copy(overlay = it.overlay.copy(opacity = x)) }
         }

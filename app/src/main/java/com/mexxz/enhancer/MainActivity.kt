@@ -25,6 +25,7 @@ import androidx.compose.ui.Modifier
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
+import com.mexxz.enhancer.core.model.StudioTemplatePreset
 import com.mexxz.enhancer.feature.editor.EditorScreen
 import com.mexxz.enhancer.feature.editor.StudioViewModel
 import com.mexxz.enhancer.feature.export.ExportScreen
@@ -43,12 +44,15 @@ class MainActivity : ComponentActivity() {
     private val vm: StudioViewModel by viewModels()
     private var pendingNavigateToEditor by mutableStateOf(false)
     private var pendingInitialTab by mutableIntStateOf(0)
+    private var pendingTemplate: StudioTemplatePreset? = null
 
     private val photoVideoPicker = registerForActivityResult(
         ActivityResultContracts.PickVisualMedia()
     ) { uri ->
+        val tpl = pendingTemplate
+        pendingTemplate = null
         if (uri != null) {
-            vm.importMedia(uri) {
+            vm.importMedia(uri, initialTemplate = tpl) {
                 pendingNavigateToEditor = true
             }
         }
@@ -104,19 +108,27 @@ class MainActivity : ComponentActivity() {
                                 socLabel = gpu?.socModel ?: "Adreno GLES3",
                                 hasActiveEditorSession = activeMedia != null,
                                 onPickMedia = { quickTool ->
+                                    pendingTemplate = null
                                     pendingInitialTab = when (quickTool) {
                                         HomeQuickTool.PRO_FILTERS -> 2
                                         HomeQuickTool.PORTRAIT_RETOUCH, HomeQuickTool.BG_BLUR -> 4
+                                        HomeQuickTool.AUDIO_POLISH -> 5
                                         else -> 0
                                     }
                                     val reqType = when (quickTool) {
                                         HomeQuickTool.PHOTO_ENHANCE,
                                         HomeQuickTool.PORTRAIT_RETOUCH,
                                         HomeQuickTool.BG_BLUR -> ActivityResultContracts.PickVisualMedia.ImageOnly
-                                        HomeQuickTool.AI_VIDEO -> ActivityResultContracts.PickVisualMedia.VideoOnly
+                                        HomeQuickTool.AI_VIDEO,
+                                        HomeQuickTool.AUDIO_POLISH -> ActivityResultContracts.PickVisualMedia.VideoOnly
                                         else -> ActivityResultContracts.PickVisualMedia.ImageAndVideo
                                     }
                                     photoVideoPicker.launch(PickVisualMediaRequest(reqType))
+                                },
+                                onPickTemplate = { template ->
+                                    pendingTemplate = template
+                                    pendingInitialTab = 2
+                                    photoVideoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo))
                                 },
                                 onResumeActive = { navController.navigate("editor") },
                                 onOpenDraft = { draft ->
@@ -124,6 +136,7 @@ class MainActivity : ComponentActivity() {
                                         navController.navigate("editor")
                                     }
                                 },
+                                onDuplicateDraft = { vm.duplicateDraft(it) },
                                 onDeleteDraft = { vm.deleteDraft(it.id) },
                                 onOpenPaywall = { navController.navigate("paywall") },
                                 onOpenSettings = { navController.navigate("settings") }

@@ -25,9 +25,11 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.BlurOn
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Face
 import androidx.compose.material.icons.filled.FilterVintage
+import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Movie
 import androidx.compose.material.icons.filled.Photo
 import androidx.compose.material.icons.filled.PlayArrow
@@ -53,6 +55,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.mexxz.enhancer.BuildConfig
 import com.mexxz.enhancer.core.data.DraftEntity
+import com.mexxz.enhancer.core.model.DraftPersistenceCodec
+import com.mexxz.enhancer.core.model.StudioTemplatePreset
+import com.mexxz.enhancer.core.model.StudioTemplates
 import com.mexxz.enhancer.ui.components.MexxzLogoMark
 import com.mexxz.enhancer.ui.components.ProPillBadge
 import com.mexxz.enhancer.ui.theme.MexxzAiViolet
@@ -70,7 +75,8 @@ enum class HomeQuickTool(val title: String, val icon: ImageVector, val accent: C
     PHOTO_ENHANCE("Photo HD", Icons.Default.Photo, MexxzEmerald),
     PRO_FILTERS("3D LUTs", Icons.Default.FilterVintage, MexxzAiViolet),
     PORTRAIT_RETOUCH("Retouch", Icons.Default.Face, Color(0xFFF472B6)),
-    BG_BLUR("Bokeh Blur", Icons.Default.BlurOn, Color(0xFF38BDF8))
+    BG_BLUR("Bokeh Blur", Icons.Default.BlurOn, Color(0xFF38BDF8)),
+    AUDIO_POLISH("Audio EQ", Icons.Default.GraphicEq, Color(0xFFF59E0B))
 }
 
 @Composable
@@ -80,8 +86,10 @@ fun HomeScreen(
     socLabel: String,
     hasActiveEditorSession: Boolean,
     onPickMedia: (HomeQuickTool?) -> Unit,
+    onPickTemplate: (StudioTemplatePreset) -> Unit,
     onResumeActive: () -> Unit,
     onOpenDraft: (DraftEntity) -> Unit,
+    onDuplicateDraft: (DraftEntity) -> Unit,
     onDeleteDraft: (DraftEntity) -> Unit,
     onOpenPaywall: () -> Unit,
     onOpenSettings: () -> Unit
@@ -202,13 +210,58 @@ fun HomeScreen(
             }
         }
 
+        // One-Tap Studio Templates Rail (CapCut Style)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text("One-Tap Studio Templates", color = MexxzFg, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            Text("Tap to Apply", color = MexxzCyan, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            StudioTemplates.PRESETS.forEach { tpl ->
+                val accent = Color(tpl.accentHex)
+                Column(
+                    modifier = Modifier
+                        .width(154.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(
+                            Brush.linearGradient(
+                                listOf(accent.copy(alpha = 0.16f), MexxzPanelAlt)
+                            )
+                        )
+                        .border(1.dp, accent.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
+                        .clickable { onPickTemplate(tpl) }
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(accent.copy(alpha = 0.22f))
+                            .padding(horizontal = 6.dp, vertical = 2.dp)
+                    ) {
+                        Text(tpl.tag, color = accent, fontSize = 9.sp, fontWeight = FontWeight.ExtraBold)
+                    }
+                    Text(tpl.title, color = MexxzFg, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(tpl.subtitle, color = MexxzDim, fontSize = 10.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }
+
         // Room Drafts List
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text("Recent Drafts (${drafts.size})", color = MexxzFg, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+            Text("Recent Projects (${drafts.size})", color = MexxzFg, fontSize = 14.sp, fontWeight = FontWeight.Bold)
             if (!isPro) {
                 ProPillBadge(text = "UPGRADE FOR 4K", modifier = Modifier.clickable { onOpenPaywall() })
             }
@@ -226,7 +279,7 @@ fun HomeScreen(
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = MexxzAiViolet)
                     Text(
-                        "No saved Room drafts yet. Pick a video or photo above to start enhancing.",
+                        "No saved Room drafts yet. Pick a template or video/photo above to start enhancing.",
                         color = MexxzDim,
                         fontSize = 12.sp
                     )
@@ -236,6 +289,9 @@ fun HomeScreen(
             drafts.forEach { draft ->
                 val thumbBmp = remember(draft.thumbnailPath) {
                     draft.thumbnailPath?.let { BitmapFactory.decodeFile(it) }
+                }
+                val parsedState = remember(draft.stateJson, draft.trimStartMs, draft.trimEndMs) {
+                    DraftPersistenceCodec.decode(draft.stateJson, draft.trimStartMs, draft.trimEndMs)
                 }
                 Row(
                     modifier = Modifier
@@ -252,18 +308,28 @@ fun HomeScreen(
                             bitmap = thumbBmp.asImageBitmap(),
                             contentDescription = null,
                             contentScale = ContentScale.Crop,
-                            modifier = Modifier.size(64.dp, 44.dp).clip(RoundedCornerShape(8.dp))
+                            modifier = Modifier.size(68.dp, 46.dp).clip(RoundedCornerShape(8.dp))
                         )
                         Spacer(Modifier.width(10.dp))
                     }
-                    Column(modifier = Modifier.weight(1f)) {
+                    Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                         Text(draft.title, color = MexxzFg, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(
-                            "${draft.mediaType} · ${draft.width}×${draft.height}",
+                            buildString {
+                                append("${draft.mediaType} · ${draft.width}×${draft.height}")
+                                if (parsedState.lut.selectedId != "none") {
+                                    append(" · ${parsedState.lut.selectedName}")
+                                }
+                            },
                             color = MexxzDim,
                             fontSize = 10.sp,
-                            fontFamily = FontFamily.Monospace
+                            fontFamily = FontFamily.Monospace,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
+                    }
+                    IconButton(onClick = { onDuplicateDraft(draft) }, modifier = Modifier.size(28.dp)) {
+                        Icon(Icons.Default.ContentCopy, contentDescription = "Duplicate", tint = MexxzCyan, modifier = Modifier.size(15.dp))
                     }
                     IconButton(onClick = { onDeleteDraft(draft) }, modifier = Modifier.size(28.dp)) {
                         Icon(Icons.Default.Delete, contentDescription = "Delete", tint = MexxzDim, modifier = Modifier.size(16.dp))

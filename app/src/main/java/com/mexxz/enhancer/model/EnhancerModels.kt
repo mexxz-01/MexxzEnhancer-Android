@@ -2,10 +2,12 @@ package com.mexxz.enhancer.model
 
 import android.net.Uri
 import androidx.compose.runtime.Immutable
+import kotlinx.serialization.Serializable
 import java.io.File
 import kotlin.math.max
 import kotlin.math.roundToInt
 
+@Serializable
 enum class ScaleAspectMode(val label: String, val ratio: Float?) {
     SOURCE("Source", null),
     RATIO_16_9("16:9", 16f / 9f),

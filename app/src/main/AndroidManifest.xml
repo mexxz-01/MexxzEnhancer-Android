@@ -48,25 +48,29 @@
                 <data android:scheme="mexxz" />
             </intent-filter>
 
-            <!-- External Share -> Edit in Mexxz Enhancer -->
+            <!-- External Share -> Edit Photo or Video in Mexxz Enhancer -->
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="video/*" />
+                <data android:mimeType="image/*" />
             </intent-filter>
 
             <intent-filter>
                 <action android:name="android.intent.action.SEND_MULTIPLE" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="video/*" />
+                <data android:mimeType="image/*" />
             </intent-filter>
 
-            <!-- Open video files directly with Mexxz Enhancer -->
+            <!-- Open video or image files directly with Mexxz Enhancer -->
             <intent-filter>
                 <action android:name="android.intent.action.VIEW" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:scheme="content" android:mimeType="video/*" />
                 <data android:scheme="file" android:mimeType="video/*" />
+                <data android:scheme="content" android:mimeType="image/*" />
+                <data android:scheme="file" android:mimeType="image/*" />
             </intent-filter>
         </activity>
 

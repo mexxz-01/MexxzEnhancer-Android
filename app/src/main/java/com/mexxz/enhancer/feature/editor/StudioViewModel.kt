@@ -39,22 +39,30 @@ import com.mexxz.enhancer.core.model.ActiveMediaItem
 import com.mexxz.enhancer.core.model.AdjustmentParams
 import com.mexxz.enhancer.core.model.AiSmartParams
 import com.mexxz.enhancer.core.model.AudioParams
+import com.mexxz.enhancer.core.model.DraftPersistenceCodec
 import com.mexxz.enhancer.core.model.LutFilterParams
 import com.mexxz.enhancer.core.model.OverlayParams
 import com.mexxz.enhancer.core.model.StudioEditState
 import com.mexxz.enhancer.core.model.StudioExportConfig
 import com.mexxz.enhancer.core.model.StudioExportProgress
 import com.mexxz.enhancer.core.model.StudioMediaKind
+import com.mexxz.enhancer.core.model.StudioTemplatePreset
 import com.mexxz.enhancer.core.model.VfxParams
 import com.mexxz.enhancer.core.network.BundleDownloadState
 import com.mexxz.enhancer.core.network.EffectCatalogRepository
 import com.mexxz.enhancer.core.network.RemoteEffectDto
 import com.mexxz.enhancer.engine.NativeBridge
+import com.mexxz.enhancer.engine.OnnxSessionManager
 import com.mexxz.enhancer.model.CompareMode
 import com.mexxz.enhancer.model.GpuCapabilities
+import com.mexxz.enhancer.model.ModelKind
+import com.mexxz.enhancer.model.QualityMode
+import com.mexxz.enhancer.model.ScaleAspectMode
 import com.mexxz.enhancer.model.UpdateDialogState
+import com.mexxz.enhancer.vault.ModelVault
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -64,8 +72,6 @@ import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlinx.serialization.Serializable
-import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.File
 import java.io.FileOutputStream
@@ -73,18 +79,6 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.util.UUID
 import javax.inject.Inject
-
-@Serializable
-private data class PersistedDraftPayload(
-    val intensity: Float = 0.85f,
-    val sharpness: Float = 0.35f,
-    val denoise: Float = 0.20f,
-    val contrast: Float = 1.04f,
-    val saturation: Float = 1.06f,
-    val warmth: Float = 0.0f,
-    val lutId: String = "none",
-    val lutIntensity: Float = 0.85f
-)
 
 @OptIn(UnstableApi::class)
 @HiltViewModel
@@ -134,6 +128,10 @@ class StudioViewModel @Inject constructor(
 
     private val _isPlaying = MutableStateFlow(false)
     val isPlaying: StateFlow<Boolean> = _isPlaying.asStateFlow()
+
+    private val _timelineThumbs = MutableStateFlow<List<Bitmap>>(emptyList())
+    val timelineThumbs: StateFlow<List<Bitmap>> = _timelineThumbs.asStateFlow()
+    private var thumbsJob: Job? = null
 
     private val _gpuCaps = MutableStateFlow<GpuCapabilities?>(null)
     val gpuCaps: StateFlow<GpuCapabilities?> = _gpuCaps.asStateFlow()
@@ -247,6 +245,14 @@ class StudioViewModel @Inject constructor(
                 if (p.playbackState != Player.STATE_IDLE && p.isPlaying) {
                     val pos = p.currentPosition.coerceAtLeast(0L)
                     val dur = p.duration.coerceAtLeast(_activeMedia.value?.durationMs ?: 0L)
+                    val st = _editState.value
+                    val trimStart = st.trimStartMs.coerceAtLeast(0L)
+                    val trimEnd = st.trimEndMs.takeIf { it > trimStart + 250L } ?: dur
+                    if (trimEnd < dur && pos >= trimEnd) {
+                        p.seekTo(trimStart)
+                    } else if (trimStart > 0L && pos < trimStart - 60L) {
+                        p.seekTo(trimStart)
+                    }
                     _playbackPosMs.value = pos
                     _playbackDurMs.value = dur
                 }
@@ -267,7 +273,7 @@ class StudioViewModel @Inject constructor(
         return renderer
     }
 
-    fun importMedia(uri: Uri, onReady: () -> Unit = {}) {
+    fun importMedia(uri: Uri, initialTemplate: StudioTemplatePreset? = null, onReady: () -> Unit = {}) {
         viewModelScope.launch(Dispatchers.IO) {
             runCatching {
                 app.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
@@ -276,12 +282,51 @@ class StudioViewModel @Inject constructor(
             val isPhoto = mime.startsWith("image/")
             val item = if (isPhoto) probePhotoUri(uri, mime) else probeVideoUri(uri, mime)
             if (item != null) {
+                val baseEdit = (initialTemplate?.state ?: StudioEditState()).copy(
+                    trimStartMs = 0L,
+                    trimEndMs = item.durationMs
+                )
                 withContext(Dispatchers.Main) {
-                    loadActiveItem(item, StudioEditState(trimStartMs = 0L, trimEndMs = item.durationMs))
+                    loadActiveItem(item, baseEdit)
                     onReady()
+                }
+                if (initialTemplate != null) {
+                    applyTemplatePreset(initialTemplate, pushUndo = false)
                 }
                 saveDraft()
             }
+        }
+    }
+
+    fun applyTemplatePreset(preset: StudioTemplatePreset, pushUndo: Boolean = true) {
+        val mediaDur = _activeMedia.value?.durationMs ?: _editState.value.trimEndMs
+        val cur = _editState.value
+        val next = preset.state.copy(
+            audio = cur.audio,
+            overlay = cur.overlay,
+            aspectMode = cur.aspectMode,
+            trimStartMs = cur.trimStartMs,
+            trimEndMs = cur.trimEndMs.takeIf { it > 0L } ?: mediaDur
+        )
+        updateEdit(pushUndo) { next }
+        if (next.lut.selectedId != "none") {
+            selectLut(next.lut.selectedId, next.lut.intensity, pushUndo = false)
+        } else {
+            currentLutBmp = null
+            currentLutVer++
+        }
+        if (next.ai.portraitBlur > 0f || next.ai.faceRetouch > 0f || next.ai.eyeTeethClarity > 0f) {
+            generatePortraitMaskAndApply(next.ai.portraitBlur, next.ai.faceRetouch, next.ai.eyeTeethClarity)
+        }
+    }
+
+    fun setTrimRange(startMs: Long, endMs: Long, pushUndo: Boolean = false) {
+        val total = _activeMedia.value?.durationMs?.coerceAtLeast(500L) ?: return
+        val s = startMs.coerceIn(0L, total - 300L)
+        val e = endMs.coerceIn(s + 300L, total)
+        updateEdit(pushUndo) { it.copy(trimStartMs = s, trimEndMs = e) }
+        if (_playbackPosMs.value !in s..e) {
+            seekTo(s)
         }
     }
 
@@ -294,28 +339,41 @@ class StudioViewModel @Inject constructor(
                 probeVideoUri(uri, "video/mp4")
             } ?: return@launch
 
-            val p = runCatching { json.decodeFromString<PersistedDraftPayload>(draft.stateJson) }
-                .getOrDefault(PersistedDraftPayload())
-            val restored = StudioEditState(
-                adjustments = AdjustmentParams(
-                    intensity = p.intensity,
-                    sharpness = p.sharpness,
-                    denoise = p.denoise,
-                    contrast = p.contrast,
-                    saturation = p.saturation,
-                    warmth = p.warmth
-                ),
-                lut = LutFilterParams(selectedId = p.lutId, intensity = p.lutIntensity),
+            val restored = DraftPersistenceCodec.decode(
+                rawJson = draft.stateJson,
                 trimStartMs = draft.trimStartMs,
-                trimEndMs = draft.trimEndMs
+                trimEndMs = if (draft.trimEndMs > draft.trimStartMs) draft.trimEndMs else item.durationMs
             )
+            if (restored.overlay.watermarkEnabled) {
+                currentOverlayBmp = OnDeviceAiProcessor.renderWatermarkBitmap(restored.overlay.watermarkText)
+                currentOverlayVer++
+            }
             withContext(Dispatchers.Main) {
                 loadActiveItem(item, restored)
                 onReady()
             }
-            if (p.lutId != "none") {
-                selectLut(p.lutId, p.lutIntensity, pushUndo = false)
+            if (restored.lut.selectedId != "none") {
+                selectLut(restored.lut.selectedId, restored.lut.intensity, pushUndo = false)
             }
+            if (restored.ai.portraitBlur > 0f || restored.ai.faceRetouch > 0f || restored.ai.eyeTeethClarity > 0f) {
+                generatePortraitMaskAndApply(
+                    restored.ai.portraitBlur,
+                    restored.ai.faceRetouch,
+                    restored.ai.eyeTeethClarity
+                )
+            }
+        }
+    }
+
+    fun duplicateDraft(draft: DraftEntity) {
+        viewModelScope.launch(Dispatchers.IO) {
+            draftDao.upsert(
+                draft.copy(
+                    id = UUID.randomUUID().toString(),
+                    title = "${draft.title} (Copy)",
+                    updatedAtMs = System.currentTimeMillis()
+                )
+            )
         }
     }
 
@@ -329,18 +387,7 @@ class StudioViewModel @Inject constructor(
         val item = _activeMedia.value ?: return
         val st = _editState.value
         viewModelScope.launch(Dispatchers.IO) {
-            val payload = json.encodeToString(
-                PersistedDraftPayload(
-                    intensity = st.adjustments.intensity,
-                    sharpness = st.adjustments.sharpness,
-                    denoise = st.adjustments.denoise,
-                    contrast = st.adjustments.contrast,
-                    saturation = st.adjustments.saturation,
-                    warmth = st.adjustments.warmth,
-                    lutId = st.lut.selectedId,
-                    lutIntensity = st.lut.intensity
-                )
-            )
+            val payload = DraftPersistenceCodec.encode(st)
             draftDao.upsert(
                 DraftEntity(
                     id = item.id,
@@ -369,12 +416,15 @@ class StudioViewModel @Inject constructor(
         _canRedo.value = false
         currentMaskBmp = null
         currentMaskVer = 0L
+        thumbsJob?.cancel()
+        _timelineThumbs.value = emptyList()
 
         if (item.kind == StudioMediaKind.VIDEO) {
-            _playbackPosMs.value = 0L
+            _playbackPosMs.value = initialEdit.trimStartMs.coerceAtLeast(0L)
             _playbackDurMs.value = item.durationMs.coerceAtLeast(1L)
             videoEngine.loadVideo(item)
             videoEngine.updateAudioParams(initialEdit.audio)
+            extractTimelineThumbnails(item.uri, item.durationMs)
         } else {
             videoEngine.player.pause()
             viewModelScope.launch(Dispatchers.IO) {
@@ -385,6 +435,33 @@ class StudioViewModel @Inject constructor(
                     photoVersion = System.nanoTime()
                 }
                 requestPhotoGlRender?.invoke()
+            }
+        }
+    }
+
+    private fun extractTimelineThumbnails(uri: Uri, durationMs: Long) {
+        thumbsJob = viewModelScope.launch(Dispatchers.IO) {
+            val count = 10
+            val dur = durationMs.coerceAtLeast(1000L)
+            val list = mutableListOf<Bitmap>()
+            val r = MediaMetadataRetriever()
+            try {
+                r.setDataSource(app, uri)
+                for (i in 0 until count) {
+                    val tUs = ((i + 0.5f) / count.toFloat() * dur * 1000f).toLong().coerceAtLeast(0L)
+                    val frame = r.getFrameAtTime(tUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC) ?: continue
+                    val tw = 96
+                    val th = ((frame.height.toFloat() / frame.width.coerceAtLeast(1)) * tw).toInt().coerceIn(54, 140)
+                    val small = Bitmap.createScaledBitmap(frame, tw, th, true)
+                    if (small !== frame) frame.recycle()
+                    list += small
+                }
+            } catch (_: Throwable) {
+            } finally {
+                runCatching { r.release() }
+            }
+            if (list.isNotEmpty()) {
+                _timelineThumbs.value = list
             }
         }
     }
@@ -636,10 +713,19 @@ class StudioViewModel @Inject constructor(
                 return@launch
             }
             var working = full
+            if (st.aspectMode != ScaleAspectMode.SOURCE) {
+                val rect = FormatPresets.computeCropRect(working.width, working.height, st.aspectMode)
+                if (rect[2] > 2 && rect[3] > 2 && (rect[2] != working.width || rect[3] != working.height)) {
+                    val cropped = Bitmap.createBitmap(working, rect[0], rect[1], rect[2], rect[3])
+                    if (cropped !== working) working.recycle()
+                    working = cropped
+                }
+            }
             if (st.ai.superRes2x) {
                 _photoExportProgress.value = StudioExportProgress(running = true, progress = 0.45f, phase = "2× Super-Resolution upscale...")
-                working = upscaleBitmap2xNative(full)
-                if (working !== full) full.recycle()
+                val upscaled = upscaleBitmap2xNative(working, st)
+                if (upscaled !== working) working.recycle()
+                working = upscaled
             }
             _photoExportProgress.value = StudioExportProgress(running = true, progress = 0.72f, phase = "Rendering OpenGL ES 3.0 shaders...")
             val rendered = PhotoGlProcessor.renderOffscreen(working, snapshotProvider())
@@ -668,21 +754,115 @@ class StudioViewModel @Inject constructor(
         }
     }
 
-    private fun upscaleBitmap2xNative(src: Bitmap): Bitmap {
+    private fun upscaleBitmap2xNative(src: Bitmap, st: StudioEditState): Bitmap {
         val sw = src.width.coerceAtLeast(2)
         val sh = src.height.coerceAtLeast(2)
-        val dw = (sw * 2).coerceAtMost(4096)
-        val dh = (sh * 2).coerceAtMost(4096)
         val inBuf = ByteBuffer.allocateDirect(sw * sh * 4).order(ByteOrder.nativeOrder())
         src.copyPixelsToBuffer(inBuf)
         inBuf.position(0)
+
+        val sliderArr = floatArrayOf(
+            st.adjustments.intensity,
+            st.adjustments.denoisedFallback(),
+            st.adjustments.sharpness,
+            st.adjustments.denoise,
+            st.adjustments.sharpness * 0.5f,
+            0.1f,
+            1f - st.adjustments.intensity
+        )
+
+        // Try imported ONNX Runtime 2x super-resolution model via tiled native bridge first
+        val onnxEntry = ModelVault.listModels(app).firstOrNull {
+            !it.isBuiltInFallback && it.kind == ModelKind.ENHANCE && !it.localPath.isNullOrBlank()
+        }
+        val onnxPath = onnxEntry?.localPath
+        if (onnxPath != null && sw <= 2048 && sh <= 2048) {
+            runCatching {
+                OnnxSessionManager.open(onnxPath, QualityMode.FAST)?.use { runner ->
+                    val tw = runner.tileW.coerceIn(64, 512)
+                    val th = runner.tileH.coerceIn(64, 512)
+                    val overlap = 16
+                    val xs = NativeBridge.computeTileGrid(sw, tw, overlap)
+                    val ys = NativeBridge.computeTileGrid(sh, th, overlap)
+                    val scale = onnxEntry.scale.coerceIn(1, 4)
+                    val dw = (sw * scale).coerceAtMost(4096)
+                    val dh = (sh * scale).coerceAtMost(4096)
+                    val accumRgb = ByteBuffer.allocateDirect(dw * dh * 3 * 4).order(ByteOrder.nativeOrder())
+                    val accumW = ByteBuffer.allocateDirect(dw * dh * 4).order(ByteOrder.nativeOrder())
+
+                    runner.ensureInputBuffer(runner.inputChannels, th, tw)
+                    val inTileBuf = runner.getInputByteBuffer()
+                    for (y0 in ys) {
+                        for (x0 in xs) {
+                            inTileBuf.clear()
+                            NativeBridge.packTileNchw(
+                                currRgba = inBuf,
+                                prevRgba = null,
+                                frameW = sw,
+                                frameH = sh,
+                                x0 = x0,
+                                y0 = y0,
+                                tw = tw,
+                                th = th,
+                                channels = runner.inputChannels,
+                                sliders = sliderArr,
+                                contrast = st.adjustments.contrast,
+                                saturation = st.adjustments.saturation,
+                                hdr = st.adjustments.hdrToneMap,
+                                outFloatNchw = inTileBuf
+                            )
+                            val (outTileFb, outDims) = runner.runTile(th, tw)
+                            val outTileBytes = ByteBuffer.allocateDirect(outTileFb.remaining() * 4).order(ByteOrder.nativeOrder())
+                            outTileBytes.asFloatBuffer().put(outTileFb)
+                            outTileBytes.rewind()
+                            val actualScaleX = (outDims[0].toFloat() / tw.toFloat()).coerceIn(1f, 4f)
+                            NativeBridge.blendTileNchw(
+                                tileFloatNchw = outTileBytes,
+                                outTw = outDims[0],
+                                outTh = outDims[1],
+                                dstX0 = (x0 * actualScaleX).toInt(),
+                                dstY0 = (y0 * actualScaleX).toInt(),
+                                dstW = dw,
+                                dstH = dh,
+                                overlapOut = (overlap * actualScaleX).toInt(),
+                                accumRgb = accumRgb,
+                                accumW = accumW
+                            )
+                        }
+                    }
+                    val outBuf = ByteBuffer.allocateDirect(dw * dh * 4).order(ByteOrder.nativeOrder())
+                    NativeBridge.finalizeAccumRgba(accumRgb, accumW, dw, dh, outBuf)
+                    outBuf.position(0)
+                    return Bitmap.createBitmap(dw, dh, Bitmap.Config.ARGB_8888).apply {
+                        copyPixelsFromBuffer(outBuf)
+                    }
+                }
+            }
+        }
+
+        // Fallback: Native C++ SIMD bicubic 2x + CAS post enhancement
+        val dw = (sw * 2).coerceAtMost(4096)
+        val dh = (sh * 2).coerceAtMost(4096)
         val outBuf = ByteBuffer.allocateDirect(dw * dh * 4).order(ByteOrder.nativeOrder())
         NativeBridge.bicubicResizeRgba(inBuf, sw, sh, outBuf, dw, dh)
+        NativeBridge.applyEnhancementPost(
+            origResizedRgba = null,
+            targetRgba = outBuf,
+            width = dw,
+            height = dh,
+            sliders = sliderArr,
+            contrast = st.adjustments.contrast,
+            saturation = st.adjustments.saturation,
+            hdr = st.adjustments.hdrToneMap
+        )
         outBuf.position(0)
         val outBmp = Bitmap.createBitmap(dw, dh, Bitmap.Config.ARGB_8888)
         outBmp.copyPixelsFromBuffer(outBuf)
         return outBmp
     }
+
+    private fun com.mexxz.enhancer.core.model.AdjustmentParams.denoisedFallback(): Float =
+        (intensity * 0.5f + sharpness * 0.3f).coerceIn(0f, 1f)
 
     fun cancelExport() {
         videoEngine.cancelExport()
