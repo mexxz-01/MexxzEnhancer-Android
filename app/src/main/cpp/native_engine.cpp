@@ -7,6 +7,7 @@
 #include "frame_analyzer.hpp"
 #include "tiled_enhancer.hpp"
 #include "frame_interpolator.hpp"
+#include "middle_bridge.hpp"
 
 #define LOGI(...) __android_log_print(ANDROID_LOG_INFO, "MexxzEngine", __VA_ARGS__)
 
@@ -279,6 +280,66 @@ Java_com_mexxz_enhancer_engine_NativeBridge_cropRgba(
         uint8_t* dst_row = dst + static_cast<size_t>(y) * row_bytes;
         std::memcpy(dst_row, src_row, row_bytes);
     }
+}
+
+JNIEXPORT jlong JNICALL
+Java_com_mexxz_enhancer_engine_NativeBridge_bridgeCreateSession(JNIEnv*, jobject) {
+    return reinterpret_cast<jlong>(new mexxz::TimelineSession());
+}
+
+JNIEXPORT void JNICALL
+Java_com_mexxz_enhancer_engine_NativeBridge_bridgeConfigureSession(
+    JNIEnv*, jobject,
+    jlong handle,
+    jint src_w, jint src_h, jint out_w, jint out_h,
+    jfloat scene_cut_threshold, jboolean enhancements_enabled
+) {
+    auto* sess = reinterpret_cast<mexxz::TimelineSession*>(handle);
+    if (!sess) return;
+    mexxz::SessionConfig cfg;
+    cfg.src_w = src_w;
+    cfg.src_h = src_h;
+    cfg.out_w = out_w;
+    cfg.out_h = out_h;
+    cfg.scene_cut_threshold = scene_cut_threshold;
+    cfg.enhancements_enabled = (enhancements_enabled == JNI_TRUE);
+    sess->configure(cfg);
+}
+
+JNIEXPORT void JNICALL
+Java_com_mexxz_enhancer_engine_NativeBridge_bridgeUpdateParams(
+    JNIEnv* env, jobject,
+    jlong handle,
+    jfloatArray sliders_arr,
+    jfloat contrast, jfloat saturation, jboolean hdr,
+    jboolean enhancements_enabled
+) {
+    auto* sess = reinterpret_cast<mexxz::TimelineSession*>(handle);
+    if (!sess) return;
+    jfloat* sliders = sliders_arr ? env->GetFloatArrayElements(sliders_arr, nullptr) : nullptr;
+    const auto params = unpack_params(sliders, contrast, saturation, hdr);
+    if (sliders) env->ReleaseFloatArrayElements(sliders_arr, sliders, JNI_ABORT);
+    sess->update_params(params, enhancements_enabled == JNI_TRUE);
+}
+
+JNIEXPORT jboolean JNICALL
+Java_com_mexxz_enhancer_engine_NativeBridge_bridgeProcessFrame(
+    JNIEnv* env, jobject,
+    jlong handle,
+    jobject curr_src_buf, jobject prev_src_buf, jobject out_rgba_buf
+) {
+    auto* sess = reinterpret_cast<mexxz::TimelineSession*>(handle);
+    if (!sess) return JNI_FALSE;
+    const auto* curr = static_cast<const uint8_t*>(env->GetDirectBufferAddress(curr_src_buf));
+    const auto* prev = prev_src_buf ? static_cast<const uint8_t*>(env->GetDirectBufferAddress(prev_src_buf)) : nullptr;
+    auto* out = static_cast<uint8_t*>(env->GetDirectBufferAddress(out_rgba_buf));
+    return sess->process_frame_rgba(curr, prev, out) ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT void JNICALL
+Java_com_mexxz_enhancer_engine_NativeBridge_bridgeDestroySession(JNIEnv*, jobject, jlong handle) {
+    auto* sess = reinterpret_cast<mexxz::TimelineSession*>(handle);
+    delete sess;
 }
 
 } // extern "C"

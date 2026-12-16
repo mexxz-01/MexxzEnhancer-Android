@@ -21,6 +21,7 @@ import androidx.media3.exoplayer.SeekParameters
 import com.mexxz.enhancer.ai.AiStudioClient
 import com.mexxz.enhancer.app.AppUpdater
 import com.mexxz.enhancer.app.DiagnosticsExporter
+import com.mexxz.enhancer.app.DraftRepository
 import com.mexxz.enhancer.app.FormatPresets
 import com.mexxz.enhancer.app.FrameAnalyzer
 import com.mexxz.enhancer.app.GpuCapabilityProbe
@@ -28,6 +29,7 @@ import com.mexxz.enhancer.engine.PipelineRequest
 import com.mexxz.enhancer.engine.PreviewGlRenderer
 import com.mexxz.enhancer.engine.VideoPipeline
 import com.mexxz.enhancer.model.AiPresetCard
+import com.mexxz.enhancer.model.AppScreen
 import com.mexxz.enhancer.model.CompareMode
 import com.mexxz.enhancer.model.ContainerFormat
 import com.mexxz.enhancer.model.EnhancementSliders
@@ -38,6 +40,7 @@ import com.mexxz.enhancer.model.ModelCatalogEntry
 import com.mexxz.enhancer.model.ModelKind
 import com.mexxz.enhancer.model.OutputFormatPreset
 import com.mexxz.enhancer.model.ParamMode
+import com.mexxz.enhancer.model.ProjectDraft
 import com.mexxz.enhancer.model.QualityMode
 import com.mexxz.enhancer.model.ScaleAspectMode
 import com.mexxz.enhancer.model.UpdateDialogState
@@ -61,6 +64,8 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 @Immutable
 data class MainUiState(
+    val currentScreen: AppScreen = AppScreen.HOME,
+    val drafts: List<ProjectDraft> = emptyList(),
     val queue: List<VideoQueueItem> = emptyList(),
     val selectedIndex: Int = -1,
     val compareMode: CompareMode = CompareMode.SPLIT,
@@ -131,8 +136,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         DiagnosticsExporter.log("boot", "Mexxz Enhancer Android initializing")
         val aiCfg = AiStudioClient.loadConfig(application)
         val savedPresets = AiStudioClient.loadPresetCards(application)
+        val loadedDrafts = DraftRepository.loadDrafts(application)
         _state.update {
             it.copy(
+                drafts = loadedDrafts,
                 aiApiKey = aiCfg.apiKey,
                 aiModelId = aiCfg.modelId,
                 aiEnhancedEnabled = aiCfg.enabled,
@@ -140,6 +147,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 aiKeyStatus = if (aiCfg.hasKey) "Key saved (${aiCfg.modelId})" else "No API key configured",
                 savedAiPresets = savedPresets
             )
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            val map = HashMap<String, ImageBitmap>()
+            loadedDrafts.forEach { d ->
+                val p = d.thumbnailPath ?: return@forEach
+                if (File(p).exists()) {
+                    runCatching {
+                        android.graphics.BitmapFactory.decodeFile(p)?.asImageBitmap()?.let { map[p] = it }
+                    }
+                }
+            }
+            if (map.isNotEmpty()) _thumbBitmaps.update { it + map }
         }
         checkForUpdates(manual = false)
 
@@ -190,7 +209,104 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun addVideos(uris: List<Uri>) {
+    fun handleIncomingIntent(uris: List<Uri>, deepLinkHost: String?) {
+        if (uris.isNotEmpty()) {
+            addVideos(uris, openEditor = true)
+            return
+        }
+        when (deepLinkHost?.lowercase()) {
+            "edit" -> openEditor()
+            "ai-master" -> {
+                _state.update { it.copy(aiEnhancedEnabled = true, currentScreen = AppScreen.EDITOR) }
+            }
+            "home" -> openHome()
+        }
+    }
+
+    fun openHome() {
+        player.pause()
+        saveActiveDraft()
+        _state.update { it.copy(currentScreen = AppScreen.HOME) }
+    }
+
+    fun openEditor() {
+        _state.update { it.copy(currentScreen = AppScreen.EDITOR) }
+    }
+
+    fun openDraft(draft: ProjectDraft) {
+        val uri = runCatching { Uri.parse(draft.uriString) }.getOrNull() ?: return
+        _state.update { cur ->
+            cur.copy(
+                currentScreen = AppScreen.EDITOR,
+                upscaleTarget = draft.upscaleTarget,
+                aspectMode = draft.aspectMode,
+                interpEnabled = draft.interpEnabled,
+                interpMultiplier = draft.interpMultiplier,
+                enhancementsEnabled = draft.enhancementsEnabled,
+                sliders = draft.sliders,
+                contrast = draft.contrast,
+                saturation = draft.saturation,
+                sdrToHdr = draft.sdrToHdr,
+                aiPresetBadge = draft.aiPresetBadge
+            )
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            val ctx = getApplication<Application>()
+            runCatching { probeVideoUri(ctx, uri) }
+                .onSuccess { probed ->
+                    val restored = probed.copy(
+                        trimStartMs = draft.trimStartMs.coerceIn(0L, probed.durationMs.coerceAtLeast(1L)),
+                        trimEndMs = draft.trimEndMs.coerceIn(200L, probed.durationMs.coerceAtLeast(200L))
+                    )
+                    _state.update { cur ->
+                        cur.copy(queue = listOf(restored), selectedIndex = 0)
+                    }
+                    withContext(Dispatchers.Main) {
+                        loadInPlayer(restored)
+                    }
+                }
+                .onFailure {
+                    DiagnosticsExporter.log("draft", "Failed reopening draft URI: ${it.message}")
+                }
+        }
+    }
+
+    fun deleteDraft(id: String) {
+        val updated = DraftRepository.deleteDraft(getApplication(), id)
+        _state.update { it.copy(drafts = updated) }
+    }
+
+    fun saveActiveDraft() {
+        val st = _state.value
+        val item = st.activeItem ?: return
+        val draft = ProjectDraft(
+            id = item.id,
+            title = item.name,
+            uriString = item.uri.toString(),
+            width = item.width,
+            height = item.height,
+            fps = item.fps,
+            durationMs = item.durationMs,
+            trimStartMs = item.trimStartMs,
+            trimEndMs = item.trimEndMs,
+            thumbnailPath = item.thumbnailPath,
+            upscaleTarget = st.upscaleTarget,
+            aspectMode = st.aspectMode,
+            interpEnabled = st.interpEnabled,
+            interpMultiplier = st.interpMultiplier,
+            enhancementsEnabled = st.enhancementsEnabled,
+            sliders = st.sliders,
+            contrast = st.contrast,
+            saturation = st.saturation,
+            sdrToHdr = st.sdrToHdr,
+            aiPresetBadge = st.aiPresetBadge,
+            updatedAtMs = System.currentTimeMillis()
+        )
+        val updated = DraftRepository.upsertDraft(getApplication(), draft)
+        _state.update { it.copy(drafts = updated) }
+    }
+
+    fun addVideos(uris: List<Uri>, openEditor: Boolean = true) {
         if (uris.isEmpty()) return
         viewModelScope.launch(Dispatchers.IO) {
             val ctx = getApplication<Application>()
@@ -210,19 +326,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _state.update { cur ->
                     val merged = cur.queue + added
                     val newIdx = if (cur.selectedIndex < 0) 0 else cur.selectedIndex
-                    cur.copy(queue = merged, selectedIndex = newIdx)
+                    cur.copy(
+                        queue = merged,
+                        selectedIndex = newIdx,
+                        currentScreen = if (openEditor) AppScreen.EDITOR else cur.currentScreen
+                    )
                 }
                 val active = _state.value.activeItem
                 if (active != null) {
                     withContext(Dispatchers.Main) {
-                        if (player.mediaItemCount == 0) {
+                        if (player.mediaItemCount == 0 || curHasNewFirst(added, active)) {
                             loadInPlayer(active)
                         }
                     }
+                    saveActiveDraft()
                 }
             }
         }
     }
+
+    private fun curHasNewFirst(added: List<VideoQueueItem>, active: VideoQueueItem): Boolean =
+        added.any { it.id == active.id }
 
     fun selectVideo(index: Int) {
         val item = _state.value.queue.getOrNull(index) ?: return

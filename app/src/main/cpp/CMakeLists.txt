@@ -3,6 +3,7 @@ project(mexxzengine LANGUAGES CXX)
 
 add_library(mexxzengine SHARED
     native_engine.cpp
+    middle_bridge.cpp
     tiled_enhancer.cpp
     scene_cut.cpp
     frame_analyzer.cpp

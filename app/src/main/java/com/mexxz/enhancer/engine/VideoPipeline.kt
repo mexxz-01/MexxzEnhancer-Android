@@ -94,6 +94,7 @@ class VideoPipeline(
         var encoder: MediaCodec? = null
         var muxer: MediaMuxer? = null
         var muxerStarted = false
+        var bridgeSessionHandle = 0L
 
         var decodeNs = 0L
         var enhanceNs = 0L
@@ -190,6 +191,24 @@ class VideoPipeline(
                 req.sliders.toNormalizedFloatArray()
             } else {
                 EnhancementSliders.ZERO.toNormalizedFloatArray()
+            }
+
+            if (runner == null) {
+                bridgeSessionHandle = NativeBridge.bridgeCreateSession()
+                NativeBridge.bridgeConfigureSession(
+                    bridgeSessionHandle,
+                    srcW, srcH, outW, outH,
+                    0.12f,
+                    req.enhancementsEnabled
+                )
+                NativeBridge.bridgeUpdateParams(
+                    bridgeSessionHandle,
+                    sliderArr,
+                    req.contrast,
+                    req.saturation,
+                    req.sdrToHdr,
+                    req.enhancementsEnabled
+                )
             }
 
             val decInfo = MediaCodec.BufferInfo()
@@ -330,25 +349,34 @@ class VideoPipeline(
                         decodeNs += (System.nanoTime() - td0)
                         decoder.releaseOutputBuffer(outIdx, false)
 
-                        val cut = hasPrev && NativeBridge.isSceneCut(prevSrcBuf, srcBuf, srcW, srcH)
-
                         val te0 = System.nanoTime()
-                        enhanceFrame(
-                            runner = runner,
-                            currSrc = srcBuf,
-                            prevSrc = if (hasPrev && !cut) prevSrcBuf else null,
-                            srcW = srcW,
-                            srcH = srcH,
-                            outW = outW,
-                            outH = outH,
-                            enhancementsEnabled = req.enhancementsEnabled,
-                            sliders = sliderArr,
-                            contrast = req.contrast,
-                            saturation = req.saturation,
-                            sdrToHdr = req.sdrToHdr,
-                            resizedOrigBuf = resizedOrigBuf,
-                            outRgba = outBuf
-                        )
+                        val cut = if (runner == null && bridgeSessionHandle != 0L) {
+                            NativeBridge.bridgeProcessFrame(
+                                bridgeSessionHandle,
+                                srcBuf,
+                                if (hasPrev) prevSrcBuf else null,
+                                outBuf
+                            )
+                        } else {
+                            val isCut = hasPrev && NativeBridge.isSceneCut(prevSrcBuf, srcBuf, srcW, srcH)
+                            enhanceFrame(
+                                runner = runner,
+                                currSrc = srcBuf,
+                                prevSrc = if (hasPrev && !isCut) prevSrcBuf else null,
+                                srcW = srcW,
+                                srcH = srcH,
+                                outW = outW,
+                                outH = outH,
+                                enhancementsEnabled = req.enhancementsEnabled,
+                                sliders = sliderArr,
+                                contrast = req.contrast,
+                                saturation = req.saturation,
+                                sdrToHdr = req.sdrToHdr,
+                                resizedOrigBuf = resizedOrigBuf,
+                                outRgba = outBuf
+                            )
+                            isCut
+                        }
                         enhanceNs += (System.nanoTime() - te0)
 
                         if (req.interpEnabled && prevOutBuf != null && interpOutBuf != null) {
@@ -482,6 +510,10 @@ class VideoPipeline(
                 framesTotal = totalOutFrames
             )
         } finally {
+            if (bridgeSessionHandle != 0L) {
+                runCatching { NativeBridge.bridgeDestroySession(bridgeSessionHandle) }
+                bridgeSessionHandle = 0L
+            }
             runCatching { runner?.close() }
             runCatching { decoder?.stop(); decoder?.release() }
             runCatching { encoder?.stop(); encoder?.release() }

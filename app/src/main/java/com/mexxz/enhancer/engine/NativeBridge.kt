@@ -115,4 +115,28 @@ object NativeBridge {
         cropX: Int, cropY: Int, cropW: Int, cropH: Int,
         dstRgba: ByteBuffer
     )
+
+    external fun bridgeCreateSession(): Long
+
+    external fun bridgeConfigureSession(
+        handle: Long,
+        srcW: Int, srcH: Int, outW: Int, outH: Int,
+        sceneCutThreshold: Float, enhancementsEnabled: Boolean
+    )
+
+    external fun bridgeUpdateParams(
+        handle: Long,
+        sliders: FloatArray,
+        contrast: Float, saturation: Float, hdr: Boolean,
+        enhancementsEnabled: Boolean
+    )
+
+    external fun bridgeProcessFrame(
+        handle: Long,
+        currSrcRgba: ByteBuffer,
+        prevSrcRgba: ByteBuffer?,
+        outRgba: ByteBuffer
+    ): Boolean
+
+    external fun bridgeDestroySession(handle: Long)
 }

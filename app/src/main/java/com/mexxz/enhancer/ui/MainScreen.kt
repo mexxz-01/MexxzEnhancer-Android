@@ -2,6 +2,7 @@ package com.mexxz.enhancer.ui
 
 import android.content.Intent
 import android.opengl.GLSurfaceView
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -38,6 +39,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.BookmarkAdd
@@ -120,8 +122,10 @@ import androidx.core.content.FileProvider
 import com.mexxz.enhancer.BuildConfig
 import com.mexxz.enhancer.app.FormatPresets
 import com.mexxz.enhancer.engine.PreviewGlRenderer
+import com.mexxz.enhancer.model.AppScreen
 import com.mexxz.enhancer.model.CompareMode
 import com.mexxz.enhancer.model.ContainerFormat
+import com.mexxz.enhancer.model.EnhancementSliders
 import com.mexxz.enhancer.model.InterpMultiplier
 import com.mexxz.enhancer.model.ModelKind
 import com.mexxz.enhancer.model.OutputFormatPreset
@@ -166,6 +170,7 @@ fun MainScreen(
 
     var activeTool by remember { mutableStateOf<CapCutTool?>(null) }
     var dismissExportCard by remember { mutableStateOf(false) }
+    var showPreExportSheet by remember { mutableStateOf(false) }
 
     val jp = state.jobProgress
     LaunchedEffect(jp.running) {
@@ -174,7 +179,24 @@ fun MainScreen(
         }
     }
 
+    if (state.currentScreen == AppScreen.EDITOR) {
+        BackHandler {
+            vm.openHome()
+        }
+    }
+
     val showExportBanner = jp.running || (!dismissExportCard && (jp.outputUri != null || jp.error != null || jp.cancelled))
+
+    val shareDiagnostics = {
+        val zip = vm.exportDiagnostics()
+        val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", zip)
+        val send = Intent(Intent.ACTION_SEND).apply {
+            type = "application/zip"
+            putExtra(Intent.EXTRA_STREAM, uri)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+        runCatching { ctx.startActivity(Intent.createChooser(send, "Share Mexxz Diagnostics")) }
+    }
 
     Box(
         modifier = Modifier
@@ -183,79 +205,94 @@ fun MainScreen(
             .statusBarsPadding()
             .navigationBarsPadding()
     ) {
-        Column(modifier = Modifier.fillMaxSize()) {
-            CapCutTopBar(
+        if (state.currentScreen == AppScreen.HOME) {
+            CapCutHomeScreen(
                 state = state,
-                onCheckUpdates = { vm.checkForUpdates(manual = true) },
-                onOpenUpscale = {
-                    activeTool = if (activeTool == CapCutTool.UPSCALE) null else CapCutTool.UPSCALE
-                },
-                onOpenAi = {
-                    activeTool = if (activeTool == CapCutTool.AI_STUDIO) null else CapCutTool.AI_STUDIO
-                },
-                onExportDiagnostics = {
-                    val zip = vm.exportDiagnostics()
-                    val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", zip)
-                    val send = Intent(Intent.ACTION_SEND).apply {
-                        type = "application/zip"
-                        putExtra(Intent.EXTRA_STREAM, uri)
-                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    }
-                    runCatching { ctx.startActivity(Intent.createChooser(send, "Share Mexxz Diagnostics")) }
-                },
-                onExport = {
-                    dismissExportCard = false
-                    vm.startEnhancement()
-                }
-            )
-
-            CapCutVideoStage(
-                state = state,
-                vm = vm,
-                onPickVideos = onPickVideos,
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-            )
-
-            CapCutTimelineDock(
-                state = state,
-                posFlow = vm.playbackPositionMs,
-                durFlow = vm.playbackDurationMs,
                 thumbBitmaps = thumbBitmaps,
-                vm = vm,
-                onPickVideos = onPickVideos,
-                onOpenTool = { tool -> activeTool = tool }
+                onNewProject = onPickVideos,
+                onContinueEditing = { vm.openEditor() },
+                onOpenDraft = { vm.openDraft(it) },
+                onDeleteDraft = { vm.deleteDraft(it.id) },
+                onSelectTemplate = { title, sliders, target, interp ->
+                    vm.setEnhancementsEnabled(true)
+                    vm.updateSliders(sliders)
+                    vm.setUpscaleTarget(target)
+                    vm.setInterpEnabled(interp)
+                    if (state.activeItem != null) {
+                        vm.openEditor()
+                    } else {
+                        onPickVideos()
+                    }
+                },
+                onCheckUpdates = { vm.checkForUpdates(manual = true) },
+                onExportDiagnostics = { shareDiagnostics() }
             )
+        } else {
+            Column(modifier = Modifier.fillMaxSize()) {
+                CapCutTopBar(
+                    state = state,
+                    onBackHome = { vm.openHome() },
+                    onCheckUpdates = { vm.checkForUpdates(manual = true) },
+                    onOpenUpscale = {
+                        activeTool = if (activeTool == CapCutTool.UPSCALE) null else CapCutTool.UPSCALE
+                    },
+                    onOpenAi = {
+                        activeTool = if (activeTool == CapCutTool.AI_STUDIO) null else CapCutTool.AI_STUDIO
+                    },
+                    onExportDiagnostics = { shareDiagnostics() },
+                    onExport = {
+                        showPreExportSheet = true
+                    }
+                )
 
-            AnimatedVisibility(
-                visible = activeTool != null,
-                enter = expandVertically(expandFrom = Alignment.Bottom) + fadeIn(),
-                exit = shrinkVertically(shrinkTowards = Alignment.Bottom) + fadeOut()
-            ) {
-                activeTool?.let { tool ->
-                    CapCutToolSheet(
-                        tool = tool,
-                        state = state,
-                        thumbBitmaps = thumbBitmaps,
-                        vm = vm,
-                        onPickVideos = onPickVideos,
-                        onPickOnnxModel = onPickOnnxModel,
-                        onOpenTool = { next -> activeTool = next },
-                        onClose = { activeTool = null }
-                    )
+                CapCutVideoStage(
+                    state = state,
+                    vm = vm,
+                    onPickVideos = onPickVideos,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                )
+
+                CapCutTimelineDock(
+                    state = state,
+                    posFlow = vm.playbackPositionMs,
+                    durFlow = vm.playbackDurationMs,
+                    thumbBitmaps = thumbBitmaps,
+                    vm = vm,
+                    onPickVideos = onPickVideos,
+                    onOpenTool = { tool -> activeTool = tool }
+                )
+
+                AnimatedVisibility(
+                    visible = activeTool != null,
+                    enter = expandVertically(expandFrom = Alignment.Bottom) + fadeIn(),
+                    exit = shrinkVertically(shrinkTowards = Alignment.Bottom) + fadeOut()
+                ) {
+                    activeTool?.let { tool ->
+                        CapCutToolSheet(
+                            tool = tool,
+                            state = state,
+                            thumbBitmaps = thumbBitmaps,
+                            vm = vm,
+                            onPickVideos = onPickVideos,
+                            onPickOnnxModel = onPickOnnxModel,
+                            onOpenTool = { next -> activeTool = next },
+                            onClose = { activeTool = null }
+                        )
+                    }
                 }
+
+                HorizontalDivider(thickness = 1.dp, color = MexxzLine)
+
+                CapCutBottomNav(
+                    activeTool = activeTool,
+                    aiActive = state.aiEnhancedEnabled,
+                    onSelectTool = { tool ->
+                        activeTool = if (activeTool == tool) null else tool
+                    }
+                )
             }
-
-            HorizontalDivider(thickness = 1.dp, color = MexxzLine)
-
-            CapCutBottomNav(
-                activeTool = activeTool,
-                aiActive = state.aiEnhancedEnabled,
-                onSelectTool = { tool ->
-                    activeTool = if (activeTool == tool) null else tool
-                }
-            )
         }
 
         AnimatedVisibility(
@@ -285,6 +322,19 @@ fun MainScreen(
                         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                     }
                     runCatching { ctx.startActivity(Intent.createChooser(send, "Share Enhanced Video")) }
+                }
+            )
+        }
+
+        if (showPreExportSheet && state.activeItem != null) {
+            PreExportReviewDialog(
+                state = state,
+                onDismiss = { showPreExportSheet = false },
+                onStartRender = {
+                    showPreExportSheet = false
+                    dismissExportCard = false
+                    vm.saveActiveDraft()
+                    vm.startEnhancement()
                 }
             )
         }
@@ -370,6 +420,7 @@ fun MexxzLogoMark(modifier: Modifier = Modifier) {
 @Composable
 private fun CapCutTopBar(
     state: MainUiState,
+    onBackHome: () -> Unit,
     onCheckUpdates: () -> Unit,
     onOpenUpscale: () -> Unit,
     onOpenAi: () -> Unit,
@@ -392,11 +443,15 @@ private fun CapCutTopBar(
             .fillMaxWidth()
             .height(50.dp)
             .background(MexxzBg)
-            .padding(horizontal = 10.dp),
+            .padding(horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        MexxzLogoMark(modifier = Modifier.size(30.dp))
-        Spacer(Modifier.width(8.dp))
+        IconButton(onClick = onBackHome, modifier = Modifier.size(30.dp)) {
+            Icon(Icons.Default.ArrowBack, contentDescription = "Home", tint = MexxzFg, modifier = Modifier.size(18.dp))
+        }
+        Spacer(Modifier.width(4.dp))
+        MexxzLogoMark(modifier = Modifier.size(28.dp))
+        Spacer(Modifier.width(7.dp))
         Column {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 Text(
@@ -2100,4 +2155,273 @@ private fun formatMmSs(ms: Long): String {
     val m = (totalSec % 3600L) / 60L
     val s = totalSec % 60L
     return if (h > 0) "%d:%02d:%02d".format(h, m, s) else "%02d:%02d".format(m, s)
+}
+
+@Composable
+private fun CapCutHomeScreen(
+    state: MainUiState,
+    thumbBitmaps: Map<String, ImageBitmap>,
+    onNewProject: () -> Unit,
+    onContinueEditing: () -> Unit,
+    onOpenDraft: (com.mexxz.enhancer.model.ProjectDraft) -> Unit,
+    onDeleteDraft: (com.mexxz.enhancer.model.ProjectDraft) -> Unit,
+    onSelectTemplate: (String, EnhancementSliders, UpscaleTarget, Boolean) -> Unit,
+    onCheckUpdates: () -> Unit,
+    onExportDiagnostics: () -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MexxzBg)
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            MexxzLogoMark(modifier = Modifier.size(36.dp))
+            Spacer(Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    "Mexxz Studio",
+                    color = MexxzFg,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.ExtraBold
+                )
+                Text(
+                    "v${BuildConfig.VERSION_NAME} · ${state.gpu?.socModel ?: "Adreno / NDK"}",
+                    color = MexxzDim,
+                    fontSize = 11.sp,
+                    fontFamily = FontFamily.Monospace
+                )
+            }
+            IconButton(onClick = onCheckUpdates, modifier = Modifier.size(34.dp)) {
+                Icon(
+                    Icons.Default.SystemUpdate,
+                    contentDescription = "Check Updates",
+                    tint = if (state.updateState.isChecking) MexxzCyan else MexxzDim
+                )
+            }
+            IconButton(onClick = onExportDiagnostics, modifier = Modifier.size(34.dp)) {
+                Icon(Icons.Default.BugReport, contentDescription = "Diagnostics", tint = MexxzDim)
+            }
+        }
+
+        // Hero "+ New Project" CapCut Card
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(18.dp))
+                .background(Brush.linearGradient(listOf(MexxzCyan, MexxzEmerald)))
+                .clickable { onNewProject() }
+                .padding(horizontal = 20.dp, vertical = 22.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .background(Color(0x24000000)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Default.Add, contentDescription = null, tint = Color(0xFF041215), modifier = Modifier.size(28.dp))
+                }
+                Column {
+                    Text(
+                        "New Project",
+                        color = Color(0xFF041215),
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.ExtraBold
+                    )
+                    Text(
+                        "Import MP4/MOV/MKV • 4K Upscale, Frame Gen & AI Studio",
+                        color = Color(0xCC041215),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium
+                    )
+                }
+            }
+        }
+
+        if (state.activeItem != null) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(MexxzPanelAlt)
+                    .border(1.dp, MexxzCyan.copy(alpha = 0.5f), RoundedCornerShape(12.dp))
+                    .clickable { onContinueEditing() }
+                    .padding(12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.Default.PlayArrow, contentDescription = null, tint = MexxzCyan)
+                Spacer(Modifier.width(8.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text("Resume Active Timeline", color = MexxzCyan, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    Text(state.activeItem!!.name, color = MexxzFg, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+            }
+        }
+
+        Text("AI & Enhancement Templates", color = MexxzFg, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            val templates = listOf(
+                Triple("Cinematic 4K", EnhancementSliders(65, 55, 52, 25, 30, 8, 5), UpscaleTarget.P2160 to false),
+                Triple("Anime Sharp", EnhancementSliders(80, 75, 68, 40, 20, 18, 0), UpscaleTarget.P2160 to false),
+                Triple("60fps Sports", EnhancementSliders(60, 60, 58, 22, 42, 6, 0), UpscaleTarget.P1080 to true),
+                Triple("Night Clean", EnhancementSliders(58, 68, 38, 70, 26, 10, 5), UpscaleTarget.P1440 to false)
+            )
+            templates.forEach { (title, sliders, cfg) ->
+                Column(
+                    modifier = Modifier
+                        .width(134.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(MexxzPanelAlt)
+                        .border(1.dp, MexxzLine, RoundedCornerShape(14.dp))
+                        .clickable { onSelectTemplate(title, sliders, cfg.first, cfg.second) }
+                        .padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    Icon(Icons.Default.AutoAwesome, contentDescription = null, tint = MexxzAiViolet, modifier = Modifier.size(18.dp))
+                    Text(title, color = MexxzFg, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    Text(
+                        "${cfg.first.label}" + if (cfg.second) " · Frame Gen" else " · Restore",
+                        color = MexxzDim,
+                        fontSize = 10.sp
+                    )
+                }
+            }
+        }
+
+        Text("Recent Projects (${state.drafts.size})", color = MexxzFg, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+        if (state.drafts.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(MexxzPanel)
+                    .border(1.dp, MexxzLine, RoundedCornerShape(14.dp))
+                    .padding(18.dp)
+            ) {
+                Text(
+                    "No recent drafts yet. Import a clip or share any video from Gallery / YoutubeDownloader straight to Mexxz.",
+                    color = MexxzDim,
+                    fontSize = 12.sp
+                )
+            }
+        } else {
+            state.drafts.forEach { draft ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(MexxzPanel)
+                        .border(1.dp, MexxzLine, RoundedCornerShape(12.dp))
+                        .clickable { onOpenDraft(draft) }
+                        .padding(10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    val bmp = draft.thumbnailPath?.let { thumbBitmaps[it] }
+                    if (bmp != null) {
+                        Image(
+                            bitmap = bmp,
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.size(64.dp, 42.dp).clip(RoundedCornerShape(8.dp))
+                        )
+                        Spacer(Modifier.width(10.dp))
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(draft.title, color = MexxzFg, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            "${draft.width}×${draft.height} -> ${draft.upscaleTarget.label} · ${formatMmSs(draft.durationMs)}" +
+                                if (draft.aiPresetBadge.isNotBlank()) " · ${draft.aiPresetBadge}" else "",
+                            color = MexxzDim,
+                            fontSize = 10.sp,
+                            fontFamily = FontFamily.Monospace
+                        )
+                    }
+                    IconButton(onClick = { onDeleteDraft(draft) }, modifier = Modifier.size(28.dp)) {
+                        Icon(Icons.Default.Delete, contentDescription = "Delete Draft", tint = MexxzDim, modifier = Modifier.size(16.dp))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PreExportReviewDialog(
+    state: MainUiState,
+    onDismiss: () -> Unit,
+    onStartRender: () -> Unit
+) {
+    val item = state.activeItem ?: return
+    val (outW, outH) = FormatPresets.computeTargetDimensions(item.width, item.height, state.upscaleTarget, state.aspectMode)
+    val outFps = if (state.interpEnabled) item.fps * state.interpMultiplier.factor else item.fps
+    val userMbps = state.bitrateText.toFloatOrNull()
+    val bps = FormatPresets.computeBitrateBps(outW, outH, outFps, userMbps, state.outputPreset)
+    val estSizeMb = (bps / 8.0) * (item.activeDurationMs / 1000.0) / (1024.0 * 1024.0)
+    val activeEngine = state.models.firstOrNull { it.id == state.selectedEnhanceModelId }?.name ?: "Middle-Bridge C++20"
+
+    Dialog(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(18.dp))
+                .background(MexxzPanelAlt)
+                .border(1.dp, MexxzCyan.copy(alpha = 0.55f), RoundedCornerShape(18.dp))
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text("Ready to Export", color = MexxzFg, fontSize = 16.sp, fontWeight = FontWeight.ExtraBold)
+            Text(item.name, color = MexxzDim, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(MexxzPanel)
+                    .padding(12.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                ReviewRow("Resolution", "${outW} × ${outH} (${state.aspectMode.label})")
+                ReviewRow("Frame Rate", "${outFps.roundToInt()} fps" + if (state.interpEnabled) " (${state.interpMultiplier.label} Gen)" else "")
+                ReviewRow("Active Clip", "${formatMmSs(item.activeDurationMs)} (${item.estimatedFrames} frames)")
+                ReviewRow("Codec", state.outputPreset.label + if (state.sdrToHdr) " · HDR10" else "")
+                ReviewRow("Engine", activeEngine)
+                ReviewRow("Est. Size", "~%.1f MB (%.1f Mbps)".format(estSizeMb, bps / 1_000_000.0))
+            }
+
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = onDismiss, modifier = Modifier.weight(1f)) {
+                    Text("Back", fontSize = 12.sp)
+                }
+                Button(
+                    onClick = onStartRender,
+                    colors = ButtonDefaults.buttonColors(containerColor = MexxzEmerald, contentColor = Color(0xFF04140B)),
+                    modifier = Modifier.weight(1.4f)
+                ) {
+                    Icon(Icons.Default.Upload, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Start Render", fontSize = 12.sp, fontWeight = FontWeight.ExtraBold)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReviewRow(label: String, value: String) {
+    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        Text(label, color = MexxzDim, fontSize = 11.sp)
+        Text(value, color = MexxzFg, fontSize = 11.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.SemiBold)
+    }
 }

@@ -227,3 +227,33 @@ data class UpdateDialogState(
     val errorMessage: String? = null,
     val statusNote: String? = null
 )
+
+enum class AppScreen {
+    HOME,
+    EDITOR
+}
+
+@Immutable
+data class ProjectDraft(
+    val id: String,
+    val title: String,
+    val uriString: String,
+    val width: Int,
+    val height: Int,
+    val fps: Float,
+    val durationMs: Long,
+    val trimStartMs: Long,
+    val trimEndMs: Long,
+    val thumbnailPath: String?,
+    val upscaleTarget: UpscaleTarget,
+    val aspectMode: ScaleAspectMode,
+    val interpEnabled: Boolean,
+    val interpMultiplier: InterpMultiplier,
+    val enhancementsEnabled: Boolean,
+    val sliders: EnhancementSliders,
+    val contrast: Float,
+    val saturation: Float,
+    val sdrToHdr: Boolean,
+    val aiPresetBadge: String,
+    val updatedAtMs: Long
+)
