@@ -1,0 +1,17 @@
+{
+  "version": 1,
+  "effects": [
+    {"id":"cinematic_teal_orange","name":"Teal & Orange","category":"Cinema","type":"lut","assetPath":"luts/cinematic_teal_orange.png","isPro":false,"sha256":"a250d2d83b320dcab8eff5b50b4660fdcbccee448dad04d7f2253a1857ea2b4a","downloadUrl":"","minAppVersion":1},
+    {"id":"moody_film","name":"Moody Film","category":"Film","type":"lut","assetPath":"luts/moody_film.png","isPro":false,"sha256":"f1dd383d1837431eb6b9aeaf7dfcbf54ad6d5e1e4a55685e0562bf91de293d8c","downloadUrl":"","minAppVersion":1},
+    {"id":"crisp_daylight","name":"Crisp Daylight","category":"Clean","type":"lut","assetPath":"luts/crisp_daylight.png","isPro":false,"sha256":"139a5a7d2ef2ffc2c49af8e86cd49ee82f83f7fe379414a844b023127656b56c","downloadUrl":"","minAppVersion":1},
+    {"id":"warm_golden","name":"Warm Golden","category":"Portrait","type":"lut","assetPath":"luts/warm_golden.png","isPro":false,"sha256":"a47145664ea0043c60296ae3d9546fd0d5b5211420164810b00f5590a39a75e1","downloadUrl":"","minAppVersion":1},
+    {"id":"cyber_neon","name":"Cyber Neon","category":"VFX","type":"lut","assetPath":"luts/cyber_neon.png","isPro":true,"sha256":"a351c0427402ee2bfbe20d263f8931b320e81bc369007d6dcd9e81ef69dc91cf","downloadUrl":"","minAppVersion":1},
+    {"id":"vintage_kodak","name":"Vintage Kodak","category":"Film","type":"lut","assetPath":"luts/vintage_kodak.png","isPro":false,"sha256":"effd5b0a7697237f01ac82f56a90f70767c41e0d1c38cc9fb4937de4bfff2666","downloadUrl":"","minAppVersion":1},
+    {"id":"matte_noir","name":"Matte Noir","category":"B&W","type":"lut","assetPath":"luts/matte_noir.png","isPro":false,"sha256":"88ce626e28ad9dff0207b427696e3a039338ac7405d8e3d4f668405263f21cf8","downloadUrl":"","minAppVersion":1},
+    {"id":"vivid_hdr","name":"Vivid HDR","category":"HDR","type":"lut","assetPath":"luts/vivid_hdr.png","isPro":true,"sha256":"f1c5f98e5673267f156698fd130fc829f9a0ceedb20c9976136cea00855a002d","downloadUrl":"","minAppVersion":1},
+    {"id":"tokyo_night","name":"Tokyo Night","category":"Night","type":"lut","assetPath":"luts/tokyo_night.png","isPro":true,"sha256":"92ec59b2ab0c059e709fce155c4c23d83fde23a437978ab16b8c4e4fb47146e2","downloadUrl":"","minAppVersion":1},
+    {"id":"pastel_soft","name":"Pastel Soft","category":"Portrait","type":"lut","assetPath":"luts/pastel_soft.png","isPro":false,"sha256":"ad024bcb04de3e40bfdf57aaf5a067ef7a1bc162e2d12eef174dc5a17da7c3a4","downloadUrl":"","minAppVersion":1},
+    {"id":"obsidian_chrome","name":"Obsidian","category":"Cinema","type":"lut","assetPath":"luts/obsidian_chrome.png","isPro":true,"sha256":"67ceda5992e569ff7cecedfe1d13a7509bdc146e1e4412e45ad9b442d2cf0d4f","downloadUrl":"","minAppVersion":1},
+    {"id":"sunset_amber","name":"Sunset Amber","category":"Portrait","type":"lut","assetPath":"luts/sunset_amber.png","isPro":false,"sha256":"d4c7a627205ee493061e0e0c82f7e265498c5f9ac8353cbf473d4c3f42361048","downloadUrl":"","minAppVersion":1}
+  ]
+}

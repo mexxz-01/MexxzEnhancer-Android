@@ -7,29 +7,50 @@ import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
-import com.mexxz.enhancer.ui.MainScreen
-import com.mexxz.enhancer.ui.MainViewModel
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.rememberNavController
+import com.mexxz.enhancer.feature.editor.EditorScreen
+import com.mexxz.enhancer.feature.editor.StudioViewModel
+import com.mexxz.enhancer.feature.export.ExportScreen
+import com.mexxz.enhancer.feature.home.HomeQuickTool
+import com.mexxz.enhancer.feature.home.HomeScreen
+import com.mexxz.enhancer.feature.settings.SettingsScreen
+import com.mexxz.enhancer.feature.subscription.PaywallScreen
+import com.mexxz.enhancer.ui.components.StudioUpdateDialog
+import com.mexxz.enhancer.ui.theme.MexxzBg
 import com.mexxz.enhancer.ui.theme.MexxzEnhancerTheme
+import dagger.hilt.android.AndroidEntryPoint
 
+@AndroidEntryPoint
 class MainActivity : ComponentActivity() {
 
-    private val vm: MainViewModel by viewModels()
+    private val vm: StudioViewModel by viewModels()
+    private var pendingNavigateToEditor by mutableStateOf(false)
+    private var pendingInitialTab by mutableIntStateOf(0)
 
-    private val pickVideosLauncher = registerForActivityResult(
-        ActivityResultContracts.OpenMultipleDocuments()
-    ) { uris ->
-        if (uris.isNotEmpty()) {
-            vm.addVideos(uris, openEditor = true)
-        }
-    }
-
-    private val pickOnnxLauncher = registerForActivityResult(
-        ActivityResultContracts.OpenDocument()
+    private val photoVideoPicker = registerForActivityResult(
+        ActivityResultContracts.PickVisualMedia()
     ) { uri ->
         if (uri != null) {
-            vm.importOnnxModel(uri)
+            vm.importMedia(uri) {
+                pendingNavigateToEditor = true
+            }
         }
     }
 
@@ -43,6 +64,7 @@ class MainActivity : ComponentActivity() {
         val perms = mutableListOf<String>()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             perms += Manifest.permission.READ_MEDIA_VIDEO
+            perms += Manifest.permission.READ_MEDIA_IMAGES
             perms += Manifest.permission.POST_NOTIFICATIONS
         } else {
             perms += Manifest.permission.READ_EXTERNAL_STORAGE
@@ -53,11 +75,104 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             MexxzEnhancerTheme {
-                MainScreen(
-                    vm = vm,
-                    onPickVideos = { pickVideosLauncher.launch(arrayOf("video/*")) },
-                    onPickOnnxModel = { pickOnnxLauncher.launch(arrayOf("*/*")) }
-                )
+                val navController = rememberNavController()
+                val drafts by vm.drafts.collectAsState()
+                val entitlement by vm.entitlement.collectAsState()
+                val gpu by vm.gpuCaps.collectAsState()
+                val activeMedia by vm.activeMedia.collectAsState()
+                val updateState by vm.updateState.collectAsState()
+
+                if (pendingNavigateToEditor) {
+                    pendingNavigateToEditor = false
+                    navController.navigate("editor") {
+                        launchSingleTop = true
+                    }
+                }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(MexxzBg)
+                        .statusBarsPadding()
+                        .navigationBarsPadding()
+                ) {
+                    NavHost(navController = navController, startDestination = "home") {
+                        composable("home") {
+                            HomeScreen(
+                                drafts = drafts,
+                                isPro = entitlement.isPro,
+                                socLabel = gpu?.socModel ?: "Adreno GLES3",
+                                hasActiveEditorSession = activeMedia != null,
+                                onPickMedia = { quickTool ->
+                                    pendingInitialTab = when (quickTool) {
+                                        HomeQuickTool.PRO_FILTERS -> 2
+                                        HomeQuickTool.PORTRAIT_RETOUCH, HomeQuickTool.BG_BLUR -> 4
+                                        else -> 0
+                                    }
+                                    val reqType = when (quickTool) {
+                                        HomeQuickTool.PHOTO_ENHANCE,
+                                        HomeQuickTool.PORTRAIT_RETOUCH,
+                                        HomeQuickTool.BG_BLUR -> ActivityResultContracts.PickVisualMedia.ImageOnly
+                                        HomeQuickTool.AI_VIDEO -> ActivityResultContracts.PickVisualMedia.VideoOnly
+                                        else -> ActivityResultContracts.PickVisualMedia.ImageAndVideo
+                                    }
+                                    photoVideoPicker.launch(PickVisualMediaRequest(reqType))
+                                },
+                                onResumeActive = { navController.navigate("editor") },
+                                onOpenDraft = { draft ->
+                                    vm.openDraft(draft) {
+                                        navController.navigate("editor")
+                                    }
+                                },
+                                onDeleteDraft = { vm.deleteDraft(it.id) },
+                                onOpenPaywall = { navController.navigate("paywall") },
+                                onOpenSettings = { navController.navigate("settings") }
+                            )
+                        }
+
+                        composable("editor") {
+                            EditorScreen(
+                                vm = vm,
+                                initialTabIndex = pendingInitialTab,
+                                onBackHome = { navController.popBackStack("home", inclusive = false) },
+                                onOpenExport = { navController.navigate("export") },
+                                onOpenPaywall = { navController.navigate("paywall") }
+                            )
+                        }
+
+                        composable("export") {
+                            ExportScreen(
+                                vm = vm,
+                                onBack = { navController.popBackStack() },
+                                onOpenPaywall = { navController.navigate("paywall") }
+                            )
+                        }
+
+                        composable("paywall") {
+                            PaywallScreen(
+                                vm = vm,
+                                onClose = { navController.popBackStack() },
+                                onOpenTerms = { navController.navigate("settings") },
+                                onOpenPrivacy = { navController.navigate("settings") }
+                            )
+                        }
+
+                        composable("settings") {
+                            SettingsScreen(
+                                vm = vm,
+                                onBack = { navController.popBackStack() }
+                            )
+                        }
+                    }
+
+                    if (updateState.updateInfo != null) {
+                        StudioUpdateDialog(
+                            state = updateState,
+                            onDismiss = { vm.dismissUpdateDialog() },
+                            onUpdateNow = { vm.startUpdateDownload() }
+                        )
+                    }
+                }
             }
         }
     }
@@ -70,42 +185,23 @@ class MainActivity : ComponentActivity() {
 
     private fun dispatchIncomingIntent(intent: Intent?) {
         if (intent == null) return
-        val uris = mutableListOf<Uri>()
-        var deepLinkHost: String? = null
-
-        when (intent.action) {
-            Intent.ACTION_SEND -> {
-                val stream = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
-                } else {
-                    @Suppress("DEPRECATION")
-                    intent.getParcelableExtra(Intent.EXTRA_STREAM)
-                }
-                if (stream != null) uris += stream
-            }
-            Intent.ACTION_SEND_MULTIPLE -> {
-                val list = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java)
-                } else {
-                    @Suppress("DEPRECATION")
-                    intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM)
-                }
-                if (!list.isNullOrEmpty()) uris += list
+        val uri: Uri? = when (intent.action) {
+            Intent.ACTION_SEND -> if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+            } else {
+                @Suppress("DEPRECATION")
+                intent.getParcelableExtra(Intent.EXTRA_STREAM)
             }
             Intent.ACTION_VIEW -> {
-                val data = intent.data
-                if (data != null) {
-                    if (data.scheme.equals("mexxz", ignoreCase = true)) {
-                        deepLinkHost = data.host
-                    } else {
-                        uris += data
-                    }
-                }
+                val d = intent.data
+                if (d != null && !d.scheme.equals("mexxz", ignoreCase = true)) d else null
             }
+            else -> null
         }
-
-        if (uris.isNotEmpty() || deepLinkHost != null) {
-            vm.handleIncomingIntent(uris, deepLinkHost)
+        if (uri != null) {
+            vm.importMedia(uri) {
+                pendingNavigateToEditor = true
+            }
         }
     }
 }

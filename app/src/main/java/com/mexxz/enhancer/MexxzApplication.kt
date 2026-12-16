@@ -3,7 +3,9 @@ package com.mexxz.enhancer
 import android.app.Application
 import android.os.Build
 import com.mexxz.enhancer.app.DiagnosticsExporter
+import dagger.hilt.android.HiltAndroidApp
 
+@HiltAndroidApp
 class MexxzApplication : Application() {
 
     override fun onCreate() {

@@ -1,4 +1,6 @@
 -keep class com.mexxz.enhancer.engine.NativeBridge { *; }
 -keep class ai.onnxruntime.** { *; }
 -dontwarn ai.onnxruntime.**
--keepattributes *Annotation*,InnerClasses
+-keep class com.mexxz.enhancer.core.network.** { *; }
+-keep class com.mexxz.enhancer.core.data.** { *; }
+-keepattributes *Annotation*,InnerClasses,Signature
