@@ -9,11 +9,15 @@ import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.provider.OpenableColumns
 import android.view.Surface
+import androidx.compose.runtime.Immutable
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.SeekParameters
 import com.mexxz.enhancer.ai.AiStudioClient
 import com.mexxz.enhancer.app.AppUpdater
 import com.mexxz.enhancer.app.DiagnosticsExporter
@@ -35,6 +39,7 @@ import com.mexxz.enhancer.model.ModelKind
 import com.mexxz.enhancer.model.OutputFormatPreset
 import com.mexxz.enhancer.model.ParamMode
 import com.mexxz.enhancer.model.QualityMode
+import com.mexxz.enhancer.model.ScaleAspectMode
 import com.mexxz.enhancer.model.UpdateDialogState
 import com.mexxz.enhancer.model.UpscaleTarget
 import com.mexxz.enhancer.model.VideoQueueItem
@@ -54,15 +59,15 @@ import java.io.FileOutputStream
 import java.util.UUID
 import java.util.concurrent.atomic.AtomicBoolean
 
+@Immutable
 data class MainUiState(
     val queue: List<VideoQueueItem> = emptyList(),
     val selectedIndex: Int = -1,
     val compareMode: CompareMode = CompareMode.SPLIT,
     val splitPosition: Float = 0.5f,
     val isPlaying: Boolean = false,
-    val positionMs: Long = 0L,
-    val durationMs: Long = 0L,
     val upscaleTarget: UpscaleTarget = UpscaleTarget.X1,
+    val aspectMode: ScaleAspectMode = ScaleAspectMode.SOURCE,
     val qualityMode: QualityMode = QualityMode.FAST,
     val interpEnabled: Boolean = false,
     val interpMultiplier: InterpMultiplier = InterpMultiplier.X2,
@@ -84,7 +89,8 @@ data class MainUiState(
     // Google AI Studio / AI Enhanced state
     val aiEnhancedEnabled: Boolean = false,
     val aiApiKey: String = "",
-    val aiModelId: String = "gemini-2.5-flash",
+    val aiModelId: String = "gemini-3.5-flash-lite",
+    val availableAiModels: List<String> = AiStudioClient.AVAILABLE_MODELS,
     val aiPrompt: String = "Cinema crisp mastering: remove compression blocks, recover natural detail, balanced color",
     val aiKeyStatus: String = "",
     val aiKeyVerified: Boolean = false,
@@ -103,6 +109,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _state = MutableStateFlow(MainUiState())
     val state: StateFlow<MainUiState> = _state.asStateFlow()
+
+    // Isolated high-frequency flows prevent full-screen Compose recomposition during playback/scrub
+    private val _playbackPositionMs = MutableStateFlow(0L)
+    val playbackPositionMs: StateFlow<Long> = _playbackPositionMs.asStateFlow()
+
+    private val _playbackDurationMs = MutableStateFlow(0L)
+    val playbackDurationMs: StateFlow<Long> = _playbackDurationMs.asStateFlow()
+
+    private val _thumbBitmaps = MutableStateFlow<Map<String, ImageBitmap>>(emptyMap())
+    val thumbBitmaps: StateFlow<Map<String, ImageBitmap>> = _thumbBitmaps.asStateFlow()
 
     val player: ExoPlayer = ExoPlayer.Builder(application).build()
     private val cancelFlag = AtomicBoolean(false)
@@ -128,6 +144,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         checkForUpdates(manual = false)
 
         player.repeatMode = Player.REPEAT_MODE_ALL
+        player.setSeekParameters(SeekParameters.CLOSEST_SYNC)
         player.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 _state.update { it.copy(isPlaying = isPlaying) }
@@ -142,22 +159,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 it.copy(
                     gpu = gpu,
                     models = models,
-                    outputPreset = if (gpu.supportsHevc10Bit) OutputFormatPreset.H265_MAIN_HW else OutputFormatPreset.H264_HIGH_HW
+                    outputPreset = if (gpu.supportsHevc10Bit) OutputFormatPreset.H265_MAIN10_HW else OutputFormatPreset.H264_HIGH_HW
                 )
             }
         }
 
         viewModelScope.launch {
             while (true) {
-                if (player.playbackState != Player.STATE_IDLE) {
-                    _state.update {
-                        it.copy(
-                            positionMs = player.currentPosition.coerceAtLeast(0L),
-                            durationMs = player.duration.coerceAtLeast(it.activeItem?.durationMs ?: 0L)
-                        )
-                    }
+                if (player.playbackState != Player.STATE_IDLE && player.isPlaying) {
+                    val pos = player.currentPosition.coerceAtLeast(0L)
+                    val dur = player.duration.coerceAtLeast(_state.value.activeItem?.durationMs ?: 0L)
+                    if (pos != _playbackPositionMs.value) _playbackPositionMs.value = pos
+                    if (dur != _playbackDurationMs.value) _playbackDurationMs.value = dur
                 }
-                delay(120)
+                delay(80)
             }
         }
     }
@@ -238,7 +253,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     private fun loadInPlayer(item: VideoQueueItem) {
-        previewRenderer?.videoAspect = item.width.toFloat() / item.height.coerceAtLeast(1).toFloat()
+        syncRendererState(overrideItem = item)
+        _playbackPositionMs.value = 0L
+        _playbackDurationMs.value = item.durationMs.coerceAtLeast(1L)
         player.setMediaItem(MediaItem.fromUri(item.uri))
         player.prepare()
         player.playWhenReady = false
@@ -252,8 +269,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun seekTo(ms: Long) {
         val item = _state.value.activeItem
         val bounded = if (item != null) ms.coerceIn(0L, item.durationMs.coerceAtLeast(1L)) else ms.coerceAtLeast(0L)
+        _playbackPositionMs.value = bounded
         player.seekTo(bounded)
-        _state.update { it.copy(positionMs = bounded) }
         requestGlRender?.invoke()
     }
 
@@ -289,6 +306,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 enhancementsEnabled = if (lockEnhance) true else cur.enhancementsEnabled
             )
         }
+        syncRendererState()
+    }
+
+    fun setAspectMode(mode: ScaleAspectMode) {
+        _state.update { it.copy(aspectMode = mode) }
         syncRendererState()
     }
 
@@ -402,16 +424,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val st = _state.value
         if (st.isTestingAiKey) return
         saveAiConfig()
-        _state.update { it.copy(isTestingAiKey = true, aiKeyStatus = "Verifying with Google AI Studio...") }
+        _state.update { it.copy(isTestingAiKey = true, aiKeyStatus = "Verifying & discovering Gemini models...") }
         viewModelScope.launch(Dispatchers.IO) {
-            val (ok, msg) = AiStudioClient.verifyKey(st.aiApiKey, st.aiModelId)
+            val res = AiStudioClient.verifyKeyAndDiscover(st.aiApiKey, st.aiModelId)
             _state.update {
                 it.copy(
                     isTestingAiKey = false,
-                    aiKeyVerified = ok,
-                    aiKeyStatus = msg
+                    aiKeyVerified = res.ok,
+                    aiModelId = res.activeModelId,
+                    availableAiModels = res.models,
+                    aiKeyStatus = res.message
                 )
             }
+            if (res.ok) saveAiConfig()
         }
     }
 
@@ -652,6 +677,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val req = PipelineRequest(
                 item = item,
                 upscaleTarget = st.upscaleTarget,
+                aspectMode = st.aspectMode,
                 quality = st.qualityMode,
                 interpEnabled = st.interpEnabled,
                 interpMultiplier = st.interpMultiplier.factor,
@@ -815,12 +841,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _state.update { it.copy(updateState = UpdateDialogState()) }
     }
 
-    private fun syncRendererState() {
+    private fun syncRendererState(overrideItem: VideoQueueItem? = null) {
         val st = _state.value
-        val item = st.activeItem
+        val item = overrideItem ?: st.activeItem
         previewRenderer?.let { r ->
             if (item != null) {
-                r.videoAspect = item.width.toFloat() / item.height.coerceAtLeast(1).toFloat()
+                val crop = FormatPresets.computeCropRect(item.width, item.height, st.aspectMode)
+                r.cropScaleX = (crop[2].toFloat() / item.width.coerceAtLeast(1).toFloat()).coerceIn(0.2f, 1f)
+                r.cropScaleY = (crop[3].toFloat() / item.height.coerceAtLeast(1).toFloat()).coerceIn(0.2f, 1f)
+                r.videoAspect = crop[2].toFloat() / crop[3].coerceAtLeast(1).toFloat()
             }
             r.compareMode = st.compareMode
             r.splitPos = st.splitPosition
@@ -897,14 +926,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         runCatching { extractor.release() }
 
+        val decodedMap = HashMap<String, ImageBitmap>(10)
         val thumbFile = File(ctx.cacheDir, "thumb_${UUID.randomUUID()}.jpg")
         runCatching {
             val bmp = retriever.getFrameAtTime((dur * 200L), MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
             if (bmp != null) {
-                FileOutputStream(thumbFile).use { fos ->
-                    bmp.compress(Bitmap.CompressFormat.JPEG, 82, fos)
-                }
+                val tw = 160
+                val th = ((bmp.height.toFloat() / bmp.width.coerceAtLeast(1)) * tw).toInt().coerceIn(48, 220)
+                val scaled = Bitmap.createScaledBitmap(bmp, tw, th, true)
                 bmp.recycle()
+                FileOutputStream(thumbFile).use { fos ->
+                    scaled.compress(Bitmap.CompressFormat.JPEG, 82, fos)
+                }
+                decodedMap[thumbFile.absolutePath] = scaled.asImageBitmap()
             }
         }
 
@@ -921,11 +955,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 raw.recycle()
                 val f = File(ctx.cacheDir, "strip_${itemId}_$k.jpg")
                 FileOutputStream(f).use { fos -> small.compress(Bitmap.CompressFormat.JPEG, 70, fos) }
-                small.recycle()
+                decodedMap[f.absolutePath] = small.asImageBitmap()
                 strip += f.absolutePath
             }
         }
         runCatching { retriever.release() }
+        if (decodedMap.isNotEmpty()) {
+            _thumbBitmaps.update { it + decodedMap }
+        }
 
         return VideoQueueItem(
             id = itemId,

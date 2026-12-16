@@ -1,9 +1,17 @@
 package com.mexxz.enhancer.model
 
 import android.net.Uri
+import androidx.compose.runtime.Immutable
 import java.io.File
 import kotlin.math.max
 import kotlin.math.roundToInt
+
+enum class ScaleAspectMode(val label: String, val ratio: Float?) {
+    SOURCE("Source", null),
+    RATIO_16_9("16:9", 16f / 9f),
+    RATIO_9_16("9:16", 9f / 16f),
+    RATIO_1_1("1:1", 1f)
+}
 
 enum class UpscaleTarget(val label: String, val scale: Float, val shortSidePx: Int?) {
     X1("Original", 1f, null),
@@ -55,6 +63,7 @@ enum class OutputFormatPreset(
     AV1_HW("AV1 (HW/SW)", "video/av01", true, false)
 }
 
+@Immutable
 data class EnhancementSliders(
     val recoverDetails: Int = 50,
     val revertCompression: Int = 50,
@@ -91,6 +100,7 @@ data class AiMasteringResult(
     val error: String? = null
 )
 
+@Immutable
 data class AiPresetCard(
     val id: String,
     val name: String,
@@ -101,6 +111,7 @@ data class AiPresetCard(
     val critique: String = ""
 )
 
+@Immutable
 data class VideoQueueItem(
     val id: String,
     val uri: Uri,
@@ -127,6 +138,7 @@ data class VideoQueueItem(
         get() = max(1, ((activeDurationMs / 1000.0) * fps).roundToInt())
 }
 
+@Immutable
 data class StageTimesSummary(
     val decodeMs: Double = 0.0,
     val enhanceMs: Double = 0.0,
@@ -135,6 +147,7 @@ data class StageTimesSummary(
     val bottleneck: String = "balanced"
 )
 
+@Immutable
 data class JobProgress(
     val running: Boolean = false,
     val paused: Boolean = false,
@@ -154,6 +167,7 @@ data class JobProgress(
         get() = if (framesTotal > 0) (framesDone.toFloat() / framesTotal.toFloat()).coerceIn(0f, 1f) else 0f
 }
 
+@Immutable
 data class GpuCapabilities(
     val socModel: String,
     val glRenderer: String,
@@ -172,6 +186,7 @@ enum class ModelKind(val label: String) {
     INTERP("Frame Generation")
 }
 
+@Immutable
 data class ModelCatalogEntry(
     val id: String,
     val name: String,
@@ -190,6 +205,7 @@ data class ModelCatalogEntry(
     val isInstalled: Boolean get() = localPath != null
 }
 
+@Immutable
 data class AppUpdateInfo(
     val latestVersion: String,
     val tagName: String,
@@ -199,6 +215,7 @@ data class AppUpdateInfo(
     val apkSizeBytes: Long
 )
 
+@Immutable
 data class UpdateDialogState(
     val isChecking: Boolean = false,
     val updateInfo: AppUpdateInfo? = null,

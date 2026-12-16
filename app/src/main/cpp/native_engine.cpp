@@ -260,4 +260,25 @@ Java_com_mexxz_enhancer_engine_NativeBridge_rgbaToYuv420(
     }
 }
 
+JNIEXPORT void JNICALL
+Java_com_mexxz_enhancer_engine_NativeBridge_cropRgba(
+    JNIEnv* env, jobject,
+    jobject src_buf, jint src_w, jint src_h,
+    jint crop_x, jint crop_y, jint crop_w, jint crop_h,
+    jobject dst_buf
+) {
+    const auto* src = static_cast<const uint8_t*>(env->GetDirectBufferAddress(src_buf));
+    auto* dst = static_cast<uint8_t*>(env->GetDirectBufferAddress(dst_buf));
+    if (!src || !dst || crop_w <= 0 || crop_h <= 0) return;
+    const int sx0 = crop_x < 0 ? 0 : (crop_x + crop_w > src_w ? src_w - crop_w : crop_x);
+    const int sy0 = crop_y < 0 ? 0 : (crop_y + crop_h > src_h ? src_h - crop_h : crop_y);
+    if (sx0 < 0 || sy0 < 0) return;
+    const size_t row_bytes = static_cast<size_t>(crop_w) * 4u;
+    for (int y = 0; y < crop_h; ++y) {
+        const uint8_t* src_row = src + (static_cast<size_t>(sy0 + y) * src_w + sx0) * 4u;
+        uint8_t* dst_row = dst + static_cast<size_t>(y) * row_bytes;
+        std::memcpy(dst_row, src_row, row_bytes);
+    }
+}
+
 } // extern "C"

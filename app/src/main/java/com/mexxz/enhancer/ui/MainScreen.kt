@@ -1,7 +1,6 @@
 package com.mexxz.enhancer.ui
 
 import android.content.Intent
-import android.graphics.BitmapFactory
 import android.opengl.GLSurfaceView
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.expandVertically
@@ -28,7 +27,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -85,7 +83,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -98,9 +95,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
@@ -114,7 +111,6 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -122,7 +118,6 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.FileProvider
 import com.mexxz.enhancer.BuildConfig
-import com.mexxz.enhancer.ai.AiStudioClient
 import com.mexxz.enhancer.app.FormatPresets
 import com.mexxz.enhancer.engine.PreviewGlRenderer
 import com.mexxz.enhancer.model.CompareMode
@@ -132,6 +127,7 @@ import com.mexxz.enhancer.model.ModelKind
 import com.mexxz.enhancer.model.OutputFormatPreset
 import com.mexxz.enhancer.model.ParamMode
 import com.mexxz.enhancer.model.QualityMode
+import com.mexxz.enhancer.model.ScaleAspectMode
 import com.mexxz.enhancer.model.UpdateDialogState
 import com.mexxz.enhancer.model.UpscaleTarget
 import com.mexxz.enhancer.ui.theme.MexxzAiViolet
@@ -144,8 +140,8 @@ import com.mexxz.enhancer.ui.theme.MexxzFg
 import com.mexxz.enhancer.ui.theme.MexxzLine
 import com.mexxz.enhancer.ui.theme.MexxzPanel
 import com.mexxz.enhancer.ui.theme.MexxzPanelAlt
+import kotlinx.coroutines.flow.StateFlow
 import kotlin.math.abs
-import kotlin.math.min
 import kotlin.math.roundToInt
 
 private enum class CapCutTool(val label: String, val icon: ImageVector) {
@@ -165,6 +161,7 @@ fun MainScreen(
     onPickOnnxModel: () -> Unit
 ) {
     val state by vm.state.collectAsState()
+    val thumbBitmaps by vm.thumbBitmaps.collectAsState()
     val ctx = LocalContext.current
 
     var activeTool by remember { mutableStateOf<CapCutTool?>(null) }
@@ -212,7 +209,6 @@ fun MainScreen(
                 }
             )
 
-            // Hero Canvas (exact aspect ratio preview inside dark OLED viewport)
             CapCutVideoStage(
                 state = state,
                 vm = vm,
@@ -222,15 +218,16 @@ fun MainScreen(
                     .fillMaxWidth()
             )
 
-            // Transport + Filmstrip + Trim Handles + Audio Waveform Dock
             CapCutTimelineDock(
                 state = state,
+                posFlow = vm.playbackPositionMs,
+                durFlow = vm.playbackDurationMs,
+                thumbBitmaps = thumbBitmaps,
                 vm = vm,
                 onPickVideos = onPickVideos,
                 onOpenTool = { tool -> activeTool = tool }
             )
 
-            // Collapsible Contextual Tool Sheet
             AnimatedVisibility(
                 visible = activeTool != null,
                 enter = expandVertically(expandFrom = Alignment.Bottom) + fadeIn(),
@@ -240,6 +237,7 @@ fun MainScreen(
                     CapCutToolSheet(
                         tool = tool,
                         state = state,
+                        thumbBitmaps = thumbBitmaps,
                         vm = vm,
                         onPickVideos = onPickVideos,
                         onPickOnnxModel = onPickOnnxModel,
@@ -260,7 +258,6 @@ fun MainScreen(
             )
         }
 
-        // Export Progress / Result Overlay Card
         AnimatedVisibility(
             visible = showExportBanner,
             enter = fadeIn(),
@@ -292,7 +289,6 @@ fun MainScreen(
             )
         }
 
-        // GitHub Auto-Update Modal (mirrors YoutubeDownloader-Android)
         if (state.updateState.updateInfo != null) {
             AppUpdateDialog(
                 state = state.updateState,
@@ -304,7 +300,7 @@ fun MainScreen(
 }
 
 /**
- * Sharp dual-blade shutter 'M' prism mark (replaces old hexagon mark).
+ * CapCut-inspired crisp White Tile + Claude-style organic paint spots + Big Bold Black M.
  */
 @Composable
 fun MexxzLogoMark(modifier: Modifier = Modifier) {
@@ -312,58 +308,62 @@ fun MexxzLogoMark(modifier: Modifier = Modifier) {
         val w = size.width
         val h = size.height
 
-        // Dark obsidian squircle plate
+        // Crisp white rounded squircle card
         drawRoundRect(
-            color = Color(0xFF0E131D),
-            cornerRadius = CornerRadius(w * 0.24f, h * 0.24f)
-        )
-        drawRoundRect(
-            color = Color(0xFF232C40),
-            cornerRadius = CornerRadius(w * 0.24f, h * 0.24f),
-            style = Stroke(width = w * 0.055f)
+            color = Color(0xFFFFFFFF),
+            cornerRadius = CornerRadius(w * 0.25f, h * 0.25f)
         )
 
-        // Left shutter ribbon (Cyan -> Emerald)
-        val leftBlade = Path().apply {
-            moveTo(w * 0.19f, h * 0.77f)
-            lineTo(w * 0.19f, h * 0.24f)
-            lineTo(w * 0.34f, h * 0.24f)
-            lineTo(w * 0.51f, h * 0.48f)
-            lineTo(w * 0.42f, h * 0.61f)
-            lineTo(w * 0.32f, h * 0.46f)
-            lineTo(w * 0.32f, h * 0.77f)
-            close()
-        }
-        drawPath(
-            path = leftBlade,
-            brush = Brush.linearGradient(listOf(MexxzCyan, MexxzEmerald))
+        // Soft organic Claude-style terracotta / warm paint spots in background
+        drawCircle(
+            color = Color(0xFFD97757).copy(alpha = 0.34f),
+            radius = w * 0.24f,
+            center = Offset(w * 0.26f, h * 0.28f)
+        )
+        drawCircle(
+            color = Color(0xFFE98A56).copy(alpha = 0.28f),
+            radius = w * 0.21f,
+            center = Offset(w * 0.74f, h * 0.26f)
+        )
+        drawCircle(
+            color = Color(0xFFD97757).copy(alpha = 0.26f),
+            radius = w * 0.23f,
+            center = Offset(w * 0.72f, h * 0.74f)
+        )
+        drawCircle(
+            color = Color(0xFF38BDF8).copy(alpha = 0.20f),
+            radius = w * 0.19f,
+            center = Offset(w * 0.25f, h * 0.75f)
+        )
+        drawCircle(
+            color = Color(0xFFD97757).copy(alpha = 0.55f),
+            radius = w * 0.055f,
+            center = Offset(w * 0.82f, h * 0.48f)
         )
 
-        // Right interlocking blade (Violet -> Cyan)
-        val rightBlade = Path().apply {
-            moveTo(w * 0.81f, h * 0.77f)
-            lineTo(w * 0.68f, h * 0.77f)
-            lineTo(w * 0.68f, h * 0.46f)
-            lineTo(w * 0.50f, h * 0.74f)
-            lineTo(w * 0.44f, h * 0.65f)
-            lineTo(w * 0.67f, h * 0.24f)
-            lineTo(w * 0.81f, h * 0.24f)
+        // Big bold black geometric M with subtle angular split-ribbon cut
+        val leftRib = Path().apply {
+            moveTo(w * 0.17f, h * 0.78f)
+            lineTo(w * 0.17f, h * 0.21f)
+            lineTo(w * 0.35f, h * 0.21f)
+            lineTo(w * 0.50f, h * 0.47f)
+            lineTo(w * 0.43f, h * 0.60f)
+            lineTo(w * 0.32f, h * 0.43f)
+            lineTo(w * 0.32f, h * 0.78f)
             close()
         }
-        drawPath(
-            path = rightBlade,
-            brush = Brush.linearGradient(listOf(MexxzAiViolet, MexxzCyan))
-        )
-
-        // Crisp aperture diamond center
-        val prism = Path().apply {
-            moveTo(w * 0.50f, h * 0.32f)
-            lineTo(w * 0.55f, h * 0.40f)
-            lineTo(w * 0.50f, h * 0.48f)
-            lineTo(w * 0.45f, h * 0.40f)
+        val rightRib = Path().apply {
+            moveTo(w * 0.83f, h * 0.78f)
+            lineTo(w * 0.68f, h * 0.78f)
+            lineTo(w * 0.68f, h * 0.43f)
+            lineTo(w * 0.50f, h * 0.71f)
+            lineTo(w * 0.42f, h * 0.59f)
+            lineTo(w * 0.66f, h * 0.21f)
+            lineTo(w * 0.83f, h * 0.21f)
             close()
         }
-        drawPath(path = prism, color = Color.White)
+        drawPath(path = leftRib, color = Color(0xFF0A0C10))
+        drawPath(path = rightRib, color = Color(0xFF0A0C10))
     }
 }
 
@@ -377,11 +377,11 @@ private fun CapCutTopBar(
     onExport: () -> Unit
 ) {
     val item = state.activeItem
-    val outSpec = remember(item?.width, item?.height, item?.fps, state.upscaleTarget, state.interpEnabled, state.interpMultiplier) {
+    val outSpec = remember(item?.width, item?.height, item?.fps, state.upscaleTarget, state.aspectMode, state.interpEnabled, state.interpMultiplier) {
         if (item == null) {
             state.upscaleTarget.label
         } else {
-            val (outW, outH) = FormatPresets.computeTargetDimensions(item.width, item.height, state.upscaleTarget)
+            val (outW, outH) = FormatPresets.computeTargetDimensions(item.width, item.height, state.upscaleTarget, state.aspectMode)
             val outFps = if (state.interpEnabled) (item.fps * state.interpMultiplier.factor).roundToInt() else item.fps.roundToInt()
             "${outW}×${outH}·${outFps}p"
         }
@@ -395,10 +395,10 @@ private fun CapCutTopBar(
             .padding(horizontal = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        MexxzLogoMark(modifier = Modifier.size(28.dp))
-        Spacer(Modifier.width(7.dp))
+        MexxzLogoMark(modifier = Modifier.size(30.dp))
+        Spacer(Modifier.width(8.dp))
         Column {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 Text(
                     "MEXXZ",
                     color = MexxzFg,
@@ -419,9 +419,7 @@ private fun CapCutTopBar(
                 )
             }
             Text(
-                state.updateState.statusNote
-                    ?: state.gpu?.socModel?.take(18)
-                    ?: "Studio Engine",
+                state.updateState.statusNote ?: state.gpu?.socModel?.take(18) ?: "Studio Engine",
                 color = MexxzDim,
                 fontSize = 9.sp,
                 maxLines = 1,
@@ -431,7 +429,6 @@ private fun CapCutTopBar(
 
         Spacer(Modifier.weight(1f))
 
-        // True output resolution badge (never 1080x1080 unless source is 1:1)
         Box(
             modifier = Modifier
                 .clip(RoundedCornerShape(8.dp))
@@ -451,20 +448,14 @@ private fun CapCutTopBar(
 
         Spacer(Modifier.width(5.dp))
 
-        // AI Badge
         val aiReady = state.aiKeyVerified || state.aiApiKey.isNotBlank()
         Box(
             modifier = Modifier
                 .clip(RoundedCornerShape(8.dp))
                 .background(
-                    if (state.aiEnhancedEnabled) MexxzAiViolet.copy(alpha = 0.22f)
-                    else MexxzPanelAlt
+                    if (state.aiEnhancedEnabled) MexxzAiViolet.copy(alpha = 0.22f) else MexxzPanelAlt
                 )
-                .border(
-                    1.dp,
-                    if (state.aiEnhancedEnabled) MexxzAiViolet else MexxzLine,
-                    RoundedCornerShape(8.dp)
-                )
+                .border(1.dp, if (state.aiEnhancedEnabled) MexxzAiViolet else MexxzLine, RoundedCornerShape(8.dp))
                 .clickable { onOpenAi() }
                 .padding(horizontal = 7.dp, vertical = 5.dp)
         ) {
@@ -500,12 +491,7 @@ private fun CapCutTopBar(
         }
 
         IconButton(onClick = onExportDiagnostics, modifier = Modifier.size(28.dp)) {
-            Icon(
-                Icons.Default.BugReport,
-                contentDescription = "Diagnostics",
-                tint = MexxzDim,
-                modifier = Modifier.size(16.dp)
-            )
+            Icon(Icons.Default.BugReport, contentDescription = "Diagnostics", tint = MexxzDim, modifier = Modifier.size(16.dp))
         }
 
         val canExport = state.activeItem != null && !state.jobProgress.running
@@ -571,27 +557,17 @@ private fun CapCutVideoStage(
                         .border(1.dp, MexxzCyan.copy(alpha = 0.45f), RoundedCornerShape(18.dp))
                         .padding(horizontal = 30.dp, vertical = 26.dp)
                 ) {
-                    Box(
-                        modifier = Modifier
-                            .size(52.dp)
-                            .clip(CircleShape)
-                            .background(Brush.linearGradient(listOf(MexxzCyan, MexxzEmerald))),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            Icons.Default.Add,
-                            contentDescription = "New Project",
-                            tint = Color(0xFF04140B),
-                            modifier = Modifier.size(28.dp)
-                        )
-                    }
+                    MexxzLogoMark(modifier = Modifier.size(56.dp))
                     Text("New Project", color = MexxzFg, fontSize = 16.sp, fontWeight = FontWeight.Bold)
-                    Text("Tap to import video • True Aspect + 7-Slider Shader", color = MexxzDim, fontSize = 11.sp)
+                    Text("Tap to import video • Zero-Lag GPU Preview", color = MexxzDim, fontSize = 11.sp)
                 }
             }
         } else {
             val item = state.activeItem!!
-            val videoAspect = (item.width.toFloat() / item.height.coerceAtLeast(1).toFloat()).coerceIn(0.25f, 4.0f)
+            val cropRect = remember(item.width, item.height, state.aspectMode) {
+                FormatPresets.computeCropRect(item.width, item.height, state.aspectMode)
+            }
+            val videoAspect = (cropRect[2].toFloat() / cropRect[3].coerceAtLeast(1).toFloat()).coerceIn(0.25f, 4.0f)
             val availW = maxWidth
             val availH = maxHeight
             val availAspect = (availW / availH).coerceAtLeast(0.1f)
@@ -601,8 +577,11 @@ private fun CapCutVideoStage(
                 (availH * videoAspect) to availH
             }
 
-            val boxWidthPx = with(LocalDensity.current) { boxW.toPx() }.coerceAtLeast(1f)
-            val boxHeightPx = with(LocalDensity.current) { boxH.toPx() }.coerceAtLeast(1f)
+            val density = LocalDensity.current
+            val boxWidthPx = with(density) { boxW.toPx() }.coerceAtLeast(1f)
+            val boxHeightPx = with(density) { boxH.toPx() }.coerceAtLeast(1f)
+            val handleHalfPx = with(density) { 15.dp.toPx() }
+            val lineHalfPx = with(density) { 1.dp.toPx() }
 
             Box(
                 modifier = Modifier
@@ -611,7 +590,6 @@ private fun CapCutVideoStage(
                     .background(Color(0xFF030407)),
                 contentAlignment = Alignment.Center
             ) {
-                // Exact Aspect-Ratio Video Container (eliminates 1080x1080 stretching!)
                 Box(
                     modifier = Modifier
                         .size(boxW, boxH)
@@ -635,7 +613,7 @@ private fun CapCutVideoStage(
                     )
 
                     if (state.compareMode == CompareMode.SPLIT) {
-                        val xOffsetPx = (state.splitPosition * boxWidthPx).roundToInt()
+                        val splitX = state.splitPosition * boxWidthPx
 
                         Box(
                             modifier = Modifier
@@ -656,9 +634,10 @@ private fun CapCutVideoStage(
                                 }
                         )
 
+                        // GPU-translated split divider (no layout pass during drag!)
                         Box(
                             modifier = Modifier
-                                .offset { IntOffset(xOffsetPx - 1, 0) }
+                                .graphicsLayer { translationX = splitX - lineHalfPx }
                                 .width(2.dp)
                                 .fillMaxHeight()
                                 .background(Brush.verticalGradient(listOf(MexxzCyan, MexxzEmerald)))
@@ -666,34 +645,28 @@ private fun CapCutVideoStage(
 
                         Box(
                             modifier = Modifier
-                                .offset { IntOffset(xOffsetPx - 15, (boxHeightPx / 2f).roundToInt() - 15) }
+                                .graphicsLayer {
+                                    translationX = splitX - handleHalfPx
+                                    translationY = boxHeightPx / 2f - handleHalfPx
+                                }
                                 .size(30.dp)
                                 .clip(CircleShape)
                                 .background(Color(0xD90A0D12))
                                 .border(1.5.dp, MexxzCyan, CircleShape),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(
-                                Icons.Default.Code,
-                                contentDescription = "Split Handle",
-                                tint = MexxzCyan,
-                                modifier = Modifier.size(15.dp)
-                            )
+                            Icon(Icons.Default.Code, contentDescription = "Slide", tint = MexxzCyan, modifier = Modifier.size(15.dp))
                         }
 
                         StageOverlayBadge(
                             text = "ORIGINAL",
                             color = MexxzFg,
-                            modifier = Modifier
-                                .align(Alignment.TopStart)
-                                .padding(6.dp)
+                            modifier = Modifier.align(Alignment.TopStart).padding(6.dp)
                         )
                         StageOverlayBadge(
                             text = if (state.aiEnhancedEnabled) state.aiPresetBadge.ifBlank { "AI ENHANCED" } else "ENHANCED",
                             color = if (state.aiEnhancedEnabled) MexxzAiViolet else MexxzEmerald,
-                            modifier = Modifier
-                                .align(Alignment.TopEnd)
-                                .padding(6.dp)
+                            modifier = Modifier.align(Alignment.TopEnd).padding(6.dp)
                         )
                     } else {
                         StageOverlayBadge(
@@ -707,14 +680,12 @@ private fun CapCutVideoStage(
                                 state.aiEnhancedEnabled -> MexxzAiViolet
                                 else -> MexxzEmerald
                             },
-                            modifier = Modifier
-                                .align(Alignment.TopStart)
-                                .padding(6.dp)
+                            modifier = Modifier.align(Alignment.TopStart).padding(6.dp)
                         )
                     }
                 }
 
-                // Bottom-left Compare Switcher Pill (Split | Orig | Enh)
+                // Bottom-left Compare Pill
                 Row(
                     modifier = Modifier
                         .align(Alignment.BottomStart)
@@ -747,16 +718,14 @@ private fun CapCutVideoStage(
                     }
                 }
 
-                // Bottom-right Exact Scale Badge
-                val (outW, outH) = remember(item.width, item.height, state.upscaleTarget) {
-                    FormatPresets.computeTargetDimensions(item.width, item.height, state.upscaleTarget)
+                // Bottom-right Exact Output Resolution Badge
+                val (outW, outH) = remember(item.width, item.height, state.upscaleTarget, state.aspectMode) {
+                    FormatPresets.computeTargetDimensions(item.width, item.height, state.upscaleTarget, state.aspectMode)
                 }
                 StageOverlayBadge(
-                    text = "${item.width}×${item.height} -> ${outW}×${outH}" + if (state.sdrToHdr) " · HDR10" else "",
+                    text = "${cropRect[2]}×${cropRect[3]} -> ${outW}×${outH}" + if (state.sdrToHdr) " · HDR10" else "",
                     color = if (state.sdrToHdr) MexxzCyan else MexxzFg,
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(8.dp)
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp)
                 )
             }
         }
@@ -769,11 +738,7 @@ private fun StageOverlayBadge(
     color: Color,
     modifier: Modifier = Modifier
 ) {
-    Surface(
-        color = Color(0xB8080B0F),
-        shape = RoundedCornerShape(6.dp),
-        modifier = modifier
-    ) {
+    Surface(color = Color(0xB8080B0F), shape = RoundedCornerShape(6.dp), modifier = modifier) {
         Text(
             text = text,
             color = color,
@@ -786,16 +751,55 @@ private fun StageOverlayBadge(
 }
 
 @Composable
+private fun TimecodeText(
+    posFlow: StateFlow<Long>,
+    durFlow: StateFlow<Long>,
+    fallbackDurMs: Long,
+    hasItem: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val pos by posFlow.collectAsState()
+    val dur by durFlow.collectAsState()
+    val total = dur.coerceAtLeast(fallbackDurMs).coerceAtLeast(0L)
+    Text(
+        text = "${formatMmSs(if (hasItem) pos else 0L)} / ${formatMmSs(if (hasItem) total else 0L)}",
+        color = MexxzFg,
+        fontSize = 11.sp,
+        fontFamily = FontFamily.Monospace,
+        modifier = modifier
+    )
+}
+
+@Composable
+private fun PlayheadNeedleOverlay(
+    posFlow: StateFlow<Long>,
+    totalMs: Long,
+    trackWidthPx: Float
+) {
+    val pos by posFlow.collectAsState()
+    val frac = (pos.toFloat() / totalMs.coerceAtLeast(1L).toFloat()).coerceIn(0f, 1f)
+    Box(
+        modifier = Modifier
+            .graphicsLayer { translationX = frac * trackWidthPx }
+            .width(2.dp)
+            .fillMaxHeight()
+            .background(Color.White)
+    )
+}
+
+@Composable
 private fun CapCutTimelineDock(
     state: MainUiState,
+    posFlow: StateFlow<Long>,
+    durFlow: StateFlow<Long>,
+    thumbBitmaps: Map<String, ImageBitmap>,
     vm: MainViewModel,
     onPickVideos: () -> Unit,
     onOpenTool: (CapCutTool) -> Unit
 ) {
     val haptic = LocalHapticFeedback.current
     val item = state.activeItem
-    val totalMs = state.durationMs.coerceAtLeast(item?.durationMs ?: 0L).coerceAtLeast(1L)
-    val progress = (state.positionMs.toFloat() / totalMs.toFloat()).coerceIn(0f, 1f)
+    val totalMs = (item?.durationMs ?: 0L).coerceAtLeast(1L)
 
     Column(
         modifier = Modifier
@@ -803,7 +807,6 @@ private fun CapCutTimelineDock(
             .background(MexxzPanel)
             .padding(top = 2.dp, bottom = 4.dp)
     ) {
-        // Transport Row
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -811,11 +814,11 @@ private fun CapCutTimelineDock(
                 .padding(horizontal = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(
-                "${formatMmSs(state.positionMs)} / ${formatMmSs(if (item != null) totalMs else 0L)}",
-                color = MexxzFg,
-                fontSize = 11.sp,
-                fontFamily = FontFamily.Monospace,
+            TimecodeText(
+                posFlow = posFlow,
+                durFlow = durFlow,
+                fallbackDurMs = item?.durationMs ?: 0L,
+                hasItem = item != null,
                 modifier = Modifier.weight(1f)
             )
 
@@ -887,7 +890,7 @@ private fun CapCutTimelineDock(
             }
         }
 
-        // Interactive Filmstrip Track with Left & Right Trim Handles
+        // Interactive Filmstrip Track (Pre-decoded Bitmaps + GPU-translated Needle)
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
@@ -895,13 +898,10 @@ private fun CapCutTimelineDock(
                 .padding(horizontal = 12.dp)
                 .clip(RoundedCornerShape(8.dp))
                 .background(Color(0xFF10131C))
-                .border(
-                    width = 1.dp,
-                    color = if (item != null) MexxzLine else MexxzLine.copy(alpha = 0.5f),
-                    shape = RoundedCornerShape(8.dp)
-                )
+                .border(1.dp, if (item != null) MexxzLine else MexxzLine.copy(alpha = 0.5f), RoundedCornerShape(8.dp))
         ) {
-            val trackWidthPx = with(LocalDensity.current) { maxWidth.toPx() }.coerceAtLeast(1f)
+            val density = LocalDensity.current
+            val trackWidthPx = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
             val trimStartFrac = if (item != null) (item.trimStartMs.toFloat() / totalMs.toFloat()).coerceIn(0f, 0.92f) else 0f
             val trimEndFrac = if (item != null) (item.trimEndMs.toFloat() / totalMs.toFloat()).coerceIn(trimStartFrac + 0.04f, 1f) else 1f
 
@@ -915,86 +915,70 @@ private fun CapCutTimelineDock(
                     Text("+ Tap to add clip to timeline", color = MexxzDim, fontSize = 11.sp)
                 }
             } else {
-                // Sampled Filmstrip Thumbnails
+                // Zero-decode UI filmstrip from pre-cached ImageBitmaps
                 val thumbs = item.timelineThumbs
                 if (thumbs.isNotEmpty()) {
                     Row(modifier = Modifier.fillMaxSize()) {
                         thumbs.forEach { path ->
-                            val bmp = remember(path) { BitmapFactory.decodeFile(path) }
-                            if (bmp != null) {
+                            val imgBmp = thumbBitmaps[path]
+                            if (imgBmp != null) {
                                 Image(
-                                    bitmap = bmp.asImageBitmap(),
+                                    bitmap = imgBmp,
                                     contentDescription = null,
                                     contentScale = ContentScale.Crop,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .fillMaxHeight()
+                                    modifier = Modifier.weight(1f).fillMaxHeight()
                                 )
                             } else {
                                 Box(modifier = Modifier.weight(1f).fillMaxHeight().background(MexxzPanelAlt))
                             }
                         }
                     }
-                } else {
-                    val singleBmp = remember(item.thumbnailPath) {
-                        item.thumbnailPath?.let { BitmapFactory.decodeFile(it) }
-                    }
-                    if (singleBmp != null) {
-                        Image(
-                            bitmap = singleBmp.asImageBitmap(),
-                            contentDescription = null,
-                            contentScale = ContentScale.Crop,
-                            modifier = Modifier.fillMaxSize()
-                        )
-                    }
                 }
 
-                // Dim out-of-trim regions on left & right
-                val startX = (trimStartFrac * trackWidthPx).roundToInt()
-                val endX = (trimEndFrac * trackWidthPx).roundToInt()
-                if (startX > 0) {
+                // Dimmed Trim Curtains
+                val startPx = trimStartFrac * trackWidthPx
+                val endPx = trimEndFrac * trackWidthPx
+                if (startPx > 1f) {
                     Box(
                         modifier = Modifier
-                            .width(with(LocalDensity.current) { startX.toDp() })
+                            .width(with(density) { startPx.toDp() })
                             .fillMaxHeight()
                             .background(Color(0xB3000000))
                     )
                 }
-                if (endX < trackWidthPx.toInt()) {
+                if (endPx < trackWidthPx - 1f) {
                     Box(
                         modifier = Modifier
-                            .offset { IntOffset(endX, 0) }
+                            .graphicsLayer { translationX = endPx }
                             .fillMaxSize()
                             .background(Color(0xB3000000))
                     )
                 }
 
-                // Active trim highlight border
                 Box(
                     modifier = Modifier
-                        .offset { IntOffset(startX, 0) }
-                        .width(with(LocalDensity.current) { (endX - startX).coerceAtLeast(8).toDp() })
+                        .graphicsLayer { translationX = startPx }
+                        .width(with(density) { (endPx - startPx).coerceAtLeast(10f).toDp() })
                         .fillMaxHeight()
                         .border(1.8.dp, MexxzCyan, RoundedCornerShape(4.dp))
                 )
 
-                // Scrub gesture overlay (tap or drag playhead)
                 var lastScrubBucket by remember { mutableIntStateOf(-1) }
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .pointerInput(totalMs, trackWidthPx) {
+                        .pointerInput(item.id, totalMs, trackWidthPx) {
                             detectTapGestures { offset ->
                                 val frac = (offset.x / trackWidthPx).coerceIn(0f, 1f)
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 vm.seekTo((frac * totalMs).toLong())
                             }
                         }
-                        .pointerInput(totalMs, trackWidthPx) {
+                        .pointerInput(item.id, totalMs, trackWidthPx) {
                             detectHorizontalDragGestures { change, _ ->
                                 change.consume()
                                 val frac = (change.position.x / trackWidthPx).coerceIn(0f, 1f)
-                                val bucket = (frac * 16f).toInt()
+                                val bucket = (frac * 18f).toInt()
                                 if (bucket != lastScrubBucket) {
                                     lastScrubBucket = bucket
                                     haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -1004,10 +988,10 @@ private fun CapCutTimelineDock(
                         }
                 )
 
-                // Left Trim Bracket Handle
+                // Left Trim Bracket
                 Box(
                     modifier = Modifier
-                        .offset { IntOffset((startX - 2).coerceAtLeast(0), 0) }
+                        .graphicsLayer { translationX = (startPx - 2f).coerceAtLeast(0f) }
                         .width(14.dp)
                         .fillMaxHeight()
                         .clip(RoundedCornerShape(topStart = 5.dp, bottomStart = 5.dp))
@@ -1015,12 +999,9 @@ private fun CapCutTimelineDock(
                         .pointerInput(item.id, totalMs, trackWidthPx) {
                             detectHorizontalDragGestures { change, _ ->
                                 change.consume()
-                                val frac = (change.position.x / trackWidthPx).coerceIn(0f, 1f)
-                                val nextStart = ((startX + change.position.x) / trackWidthPx).coerceIn(0f, 0.92f)
+                                val nextStart = ((startPx + change.position.x) / trackWidthPx).coerceIn(0f, 0.92f)
                                     .let { (it * totalMs).toLong() }
                                 vm.updateTrimRange(nextStart, item.trimEndMs)
-                                val snap = frac
-                                if (abs(snap) < 0.05f) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             }
                         },
                     contentAlignment = Alignment.Center
@@ -1028,10 +1009,11 @@ private fun CapCutTimelineDock(
                     Box(modifier = Modifier.width(2.dp).height(18.dp).background(Color.Black))
                 }
 
-                // Right Trim Bracket Handle
+                // Right Trim Bracket
+                val rightW = with(density) { 14.dp.toPx() }
                 Box(
                     modifier = Modifier
-                        .offset { IntOffset((endX - 12).coerceIn(0, (trackWidthPx - 14f).roundToInt()), 0) }
+                        .graphicsLayer { translationX = (endPx - rightW).coerceIn(0f, (trackWidthPx - rightW).coerceAtLeast(0f)) }
                         .width(14.dp)
                         .fillMaxHeight()
                         .clip(RoundedCornerShape(topEnd = 5.dp, bottomEnd = 5.dp))
@@ -1039,7 +1021,7 @@ private fun CapCutTimelineDock(
                         .pointerInput(item.id, totalMs, trackWidthPx) {
                             detectHorizontalDragGestures { change, _ ->
                                 change.consume()
-                                val nextEnd = ((endX - 12 + change.position.x) / trackWidthPx).coerceIn(0.05f, 1f)
+                                val nextEnd = ((endPx - rightW + change.position.x) / trackWidthPx).coerceIn(0.05f, 1f)
                                     .let { (it * totalMs).toLong() }
                                 vm.updateTrimRange(item.trimStartMs, nextEnd)
                             }
@@ -1049,19 +1031,12 @@ private fun CapCutTimelineDock(
                     Box(modifier = Modifier.width(2.dp).height(18.dp).background(Color.Black))
                 }
 
-                // White CapCut Playhead Needle
-                val needleX = (progress * trackWidthPx).roundToInt()
-                Box(
-                    modifier = Modifier
-                        .offset { IntOffset(needleX - 1, 0) }
-                        .width(2.dp)
-                        .fillMaxHeight()
-                        .background(Color.White)
-                )
+                // Isolated GPU-translated white playhead needle
+                PlayheadNeedleOverlay(posFlow = posFlow, totalMs = totalMs, trackWidthPx = trackWidthPx)
             }
         }
 
-        // Audio Waveform Strip under Filmstrip
+        // Audio Waveform Strip
         if (item != null && item.hasAudio && item.waveformPeaks.isNotEmpty()) {
             Canvas(
                 modifier = Modifier
@@ -1074,12 +1049,13 @@ private fun CapCutTimelineDock(
                 val peaks = item.waveformPeaks
                 val step = size.width / peaks.size.coerceAtLeast(1)
                 val barW = (step * 0.56f).coerceAtLeast(2f)
+                val sFrac = item.trimStartMs.toFloat() / totalMs
+                val eFrac = item.trimEndMs.toFloat() / totalMs
                 peaks.forEachIndexed { i, p ->
                     val h = (size.height * p).coerceAtLeast(2f)
                     val x = i * step + (step - barW) * 0.5f
                     val y = (size.height - h) * 0.5f
-                    val activeBar = (i.toFloat() / peaks.size) in
-                        (item.trimStartMs.toFloat() / totalMs)..(item.trimEndMs.toFloat() / totalMs)
+                    val activeBar = (i.toFloat() / peaks.size) in sFrac..eFrac
                     drawRect(
                         color = if (activeBar) MexxzEmerald.copy(alpha = 0.78f) else MexxzDim.copy(alpha = 0.28f),
                         topLeft = Offset(x, y),
@@ -1089,7 +1065,7 @@ private fun CapCutTimelineDock(
             }
         }
 
-        // Slim FX / AI Effect Ribbon
+        // Multi-track FX Ribbon
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1108,29 +1084,19 @@ private fun CapCutTimelineDock(
                 state.enhancementsEnabled -> "✦ ${state.paramMode.label} · Detail ${state.sliders.recoverDetails}"
                 else -> "Enhancements Off"
             }
+            TimelineLanePill(fxText, fxColor) { onOpenTool(if (state.aiEnhancedEnabled) CapCutTool.AI_STUDIO else CapCutTool.ADJUST) }
             TimelineLanePill(
-                text = fxText,
-                accent = fxColor,
-                onClick = { onOpenTool(if (state.aiEnhancedEnabled) CapCutTool.AI_STUDIO else CapCutTool.ADJUST) }
-            )
-
+                if (state.interpEnabled) "⚡ Frame Gen ${state.interpMultiplier.label}" else "⚡ Frame Gen Off",
+                if (state.interpEnabled) MexxzCyan else MexxzDim
+            ) { onOpenTool(CapCutTool.FRAME_GEN) }
             TimelineLanePill(
-                text = if (state.interpEnabled) "⚡ Frame Gen ${state.interpMultiplier.label}" else "⚡ Frame Gen Off",
-                accent = if (state.interpEnabled) MexxzCyan else MexxzDim,
-                onClick = { onOpenTool(CapCutTool.FRAME_GEN) }
-            )
-
+                "Scale ${state.upscaleTarget.label}" + if (state.aspectMode != ScaleAspectMode.SOURCE) " · ${state.aspectMode.label}" else "",
+                MexxzEmerald
+            ) { onOpenTool(CapCutTool.UPSCALE) }
             TimelineLanePill(
-                text = "Scale ${state.upscaleTarget.label}",
-                accent = MexxzEmerald,
-                onClick = { onOpenTool(CapCutTool.UPSCALE) }
-            )
-
-            TimelineLanePill(
-                text = "${state.outputPreset.label.substringBefore(" (")} · ${state.container.label}",
-                accent = MexxzDim,
-                onClick = { onOpenTool(CapCutTool.FORMAT) }
-            )
+                "${state.outputPreset.label.substringBefore(" (")} · ${state.container.label}",
+                MexxzDim
+            ) { onOpenTool(CapCutTool.FORMAT) }
         }
     }
 }
@@ -1157,6 +1123,7 @@ private fun TimelineLanePill(
 private fun CapCutToolSheet(
     tool: CapCutTool,
     state: MainUiState,
+    thumbBitmaps: Map<String, ImageBitmap>,
     vm: MainViewModel,
     onPickVideos: () -> Unit,
     onPickOnnxModel: () -> Unit,
@@ -1183,7 +1150,7 @@ private fun CapCutToolSheet(
             Spacer(Modifier.width(8.dp))
             Text(tool.label, color = MexxzFg, fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
             IconButton(onClick = onClose, modifier = Modifier.size(30.dp)) {
-                Icon(Icons.Default.KeyboardArrowDown, contentDescription = "Collapse Panel", tint = MexxzDim, modifier = Modifier.size(20.dp))
+                Icon(Icons.Default.KeyboardArrowDown, contentDescription = "Collapse", tint = MexxzDim, modifier = Modifier.size(20.dp))
             }
         }
 
@@ -1192,13 +1159,13 @@ private fun CapCutToolSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .heightIn(min = 145.dp, max = 245.dp)
+                .heightIn(min = 145.dp, max = 250.dp)
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 14.dp, vertical = 10.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             when (tool) {
-                CapCutTool.CLIPS -> ClipsToolPanel(state, vm, onPickVideos)
+                CapCutTool.CLIPS -> ClipsToolPanel(state, thumbBitmaps, vm, onPickVideos)
                 CapCutTool.ADJUST -> AdjustToolPanel(state, vm)
                 CapCutTool.UPSCALE -> UpscaleToolPanel(state, vm) { onOpenTool(CapCutTool.MODELS) }
                 CapCutTool.FRAME_GEN -> FrameGenToolPanel(state, vm)
@@ -1260,6 +1227,7 @@ private fun CapCutBottomNav(
 @Composable
 private fun ClipsToolPanel(
     state: MainUiState,
+    thumbBitmaps: Map<String, ImageBitmap>,
     vm: MainViewModel,
     onPickVideos: () -> Unit
 ) {
@@ -1294,12 +1262,10 @@ private fun ClipsToolPanel(
                     .padding(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                val bmp = remember(item.thumbnailPath) {
-                    item.thumbnailPath?.let { BitmapFactory.decodeFile(it) }
-                }
+                val bmp = item.thumbnailPath?.let { thumbBitmaps[it] }
                 if (bmp != null) {
                     Image(
-                        bitmap = bmp.asImageBitmap(),
+                        bitmap = bmp,
                         contentDescription = null,
                         contentScale = ContentScale.Crop,
                         modifier = Modifier.size(52.dp, 34.dp).clip(RoundedCornerShape(6.dp))
@@ -1367,9 +1333,7 @@ private fun AdjustToolPanel(state: MainUiState, vm: MainViewModel) {
                         Icons.Default.Close,
                         contentDescription = "Delete Preset",
                         tint = MexxzDim,
-                        modifier = Modifier
-                            .size(12.dp)
-                            .clickable { vm.deletePresetCard(card.id) }
+                        modifier = Modifier.size(12.dp).clickable { vm.deletePresetCard(card.id) }
                     )
                 }
             }
@@ -1458,6 +1422,24 @@ private fun UpscaleToolPanel(
         }
     }
 
+    Text("Aspect Framing (Crop Black Bars / Fit)", color = MexxzDim, fontSize = 11.sp)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        ScaleAspectMode.entries.forEach { aspect ->
+            val selected = state.aspectMode == aspect
+            FilterChip(
+                selected = selected,
+                onClick = { vm.setAspectMode(aspect) },
+                label = { Text(aspect.label, fontSize = 11.sp) },
+                colors = FilterChipDefaults.filterChipColors(selectedContainerColor = MexxzEmerald.copy(alpha = 0.2f), selectedLabelColor = MexxzEmerald)
+            )
+        }
+    }
+
     Text("Quality Profile", color = MexxzDim, fontSize = 11.sp)
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         QualityMode.entries.forEach { q ->
@@ -1472,9 +1454,10 @@ private fun UpscaleToolPanel(
     }
 
     state.activeItem?.let { item ->
-        val (outW, outH) = FormatPresets.computeTargetDimensions(item.width, item.height, state.upscaleTarget)
+        val crop = FormatPresets.computeCropRect(item.width, item.height, state.aspectMode)
+        val (outW, outH) = FormatPresets.computeTargetDimensions(item.width, item.height, state.upscaleTarget, state.aspectMode)
         Text(
-            "Scale: ${item.width}×${item.height} -> ${outW}×${outH} (aspect preserved)",
+            "Scale: ${crop[2]}×${crop[3]} -> ${outW}×${outH} (true ${state.aspectMode.label})",
             color = MexxzCyan,
             fontSize = 11.sp,
             fontFamily = FontFamily.Monospace
@@ -1535,7 +1518,7 @@ private fun AiStudioToolPanel(state: MainUiState, vm: MainViewModel) {
     ) {
         Column(modifier = Modifier.weight(1f)) {
             Text("Google AI Studio Mastering", color = MexxzFg, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-            Text("Scans 3 keyframes across trim & tunes restoration", color = MexxzDim, fontSize = 10.sp)
+            Text("Scans 3 keyframes across trim & auto-discovers Gemini 3.5", color = MexxzDim, fontSize = 10.sp)
         }
         Switch(
             checked = state.aiEnhancedEnabled,
@@ -1588,7 +1571,7 @@ private fun AiStudioToolPanel(state: MainUiState, vm: MainViewModel) {
             .horizontalScroll(rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        AiStudioClient.AVAILABLE_MODELS.forEach { modelId ->
+        state.availableAiModels.forEach { modelId ->
             val selected = state.aiModelId == modelId
             FilterChip(
                 selected = selected,
@@ -1686,9 +1669,7 @@ private fun AiStudioToolPanel(state: MainUiState, vm: MainViewModel) {
                         Icons.Default.Close,
                         contentDescription = "Remove",
                         tint = MexxzDim,
-                        modifier = Modifier
-                            .size(12.dp)
-                            .clickable { vm.deletePresetCard(card.id) }
+                        modifier = Modifier.size(12.dp).clickable { vm.deletePresetCard(card.id) }
                     )
                 }
             }
@@ -1979,11 +1960,7 @@ private fun AppUpdateDialog(
                 }
             }
 
-            Text(
-                "A newer release (${info.apkName}) is available on GitHub.",
-                color = MexxzDim,
-                fontSize = 12.sp
-            )
+            Text("A newer release (${info.apkName}) is available on GitHub.", color = MexxzDim, fontSize = 12.sp)
 
             if (info.releaseNotes.isNotBlank()) {
                 Box(
@@ -2027,11 +2004,7 @@ private fun AppUpdateDialog(
             }
 
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(
-                    onClick = onDismiss,
-                    enabled = !state.isDownloading,
-                    modifier = Modifier.weight(1f)
-                ) {
+                OutlinedButton(onClick = onDismiss, enabled = !state.isDownloading, modifier = Modifier.weight(1f)) {
                     Text("Later", fontSize = 12.sp)
                 }
                 Button(

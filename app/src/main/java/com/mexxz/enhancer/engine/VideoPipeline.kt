@@ -18,6 +18,7 @@ import com.mexxz.enhancer.model.EnhancementSliders
 import com.mexxz.enhancer.model.JobProgress
 import com.mexxz.enhancer.model.OutputFormatPreset
 import com.mexxz.enhancer.model.QualityMode
+import com.mexxz.enhancer.model.ScaleAspectMode
 import com.mexxz.enhancer.model.StageTimesSummary
 import com.mexxz.enhancer.model.UpscaleTarget
 import com.mexxz.enhancer.model.VideoQueueItem
@@ -32,6 +33,7 @@ import kotlin.math.roundToInt
 data class PipelineRequest(
     val item: VideoQueueItem,
     val upscaleTarget: UpscaleTarget,
+    val aspectMode: ScaleAspectMode = ScaleAspectMode.SOURCE,
     val quality: QualityMode,
     val interpEnabled: Boolean,
     val interpMultiplier: Int,
@@ -58,7 +60,8 @@ class VideoPipeline(
         val startMs = SystemClock.elapsedRealtime()
         val rotation = ((req.item.rotationDegrees % 360) + 360) % 360
         val swapSides = rotation == 90 || rotation == 270
-        val (dispOutW, dispOutH) = FormatPresets.computeTargetDimensions(req.item.width, req.item.height, req.upscaleTarget)
+        val (dispOutW, dispOutH) = FormatPresets.computeTargetDimensions(req.item.width, req.item.height, req.upscaleTarget, req.aspectMode)
+        val dispCrop = FormatPresets.computeCropRect(req.item.width, req.item.height, req.aspectMode)
         val outW = if (swapSides) dispOutH else dispOutW
         val outH = if (swapSides) dispOutW else dispOutH
         val outFps = if (req.interpEnabled) req.item.fps * req.interpMultiplier else req.item.fps
@@ -121,14 +124,19 @@ class VideoPipeline(
                 throw IllegalStateException("No video track found in source")
             }
 
-            val srcW = FormatPresets.even(
+            val rawW = FormatPresets.even(
                 if (videoFormat.containsKey(MediaFormat.KEY_WIDTH)) videoFormat.getInteger(MediaFormat.KEY_WIDTH)
                 else req.item.codedWidth
             )
-            val srcH = FormatPresets.even(
+            val rawH = FormatPresets.even(
                 if (videoFormat.containsKey(MediaFormat.KEY_HEIGHT)) videoFormat.getInteger(MediaFormat.KEY_HEIGHT)
                 else req.item.codedHeight
             )
+            val srcW = FormatPresets.even(if (swapSides) dispCrop[3] else dispCrop[2]).coerceIn(2, rawW)
+            val srcH = FormatPresets.even(if (swapSides) dispCrop[2] else dispCrop[3]).coerceIn(2, rawH)
+            val needCrop = (srcW != rawW || srcH != rawH)
+            val cropX = ((rawW - srcW) / 2) and 1.inv()
+            val cropY = ((rawH - srcH) / 2) and 1.inv()
 
             val inMime = videoFormat.getString(MediaFormat.KEY_MIME)!!
             val encFormat = FormatPresets.buildEncoderFormat(
@@ -166,6 +174,7 @@ class VideoPipeline(
                 extractor.seekTo(trimStartUs, MediaExtractor.SEEK_TO_PREVIOUS_SYNC)
             }
 
+            val rawBuf = ByteBuffer.allocateDirect(rawW * rawH * 4).order(ByteOrder.nativeOrder())
             val srcBuf = ByteBuffer.allocateDirect(srcW * srcH * 4).order(ByteOrder.nativeOrder())
             val prevSrcBuf = ByteBuffer.allocateDirect(srcW * srcH * 4).order(ByteOrder.nativeOrder())
             val outBuf = ByteBuffer.allocateDirect(outW * outH * 4).order(ByteOrder.nativeOrder())
@@ -297,14 +306,27 @@ class VideoPipeline(
                     } else if (hasTrim && ptsUs < trimStartUs && decInfo.size > 0) {
                         decoder.releaseOutputBuffer(outIdx, false)
                     } else if (img != null && img.planes.size >= 3 && decInfo.size > 0) {
-                        srcBuf.clear()
-                        NativeBridge.yuv420ToRgba(
-                            img.planes[0].buffer, img.planes[0].rowStride,
-                            img.planes[1].buffer, img.planes[1].rowStride, img.planes[1].pixelStride,
-                            img.planes[2].buffer, img.planes[2].rowStride, img.planes[2].pixelStride,
-                            srcW, srcH,
-                            srcBuf
-                        )
+                        if (needCrop) {
+                            rawBuf.clear()
+                            NativeBridge.yuv420ToRgba(
+                                img.planes[0].buffer, img.planes[0].rowStride,
+                                img.planes[1].buffer, img.planes[1].rowStride, img.planes[1].pixelStride,
+                                img.planes[2].buffer, img.planes[2].rowStride, img.planes[2].pixelStride,
+                                rawW, rawH,
+                                rawBuf
+                            )
+                            srcBuf.clear()
+                            NativeBridge.cropRgba(rawBuf, rawW, rawH, cropX, cropY, srcW, srcH, srcBuf)
+                        } else {
+                            srcBuf.clear()
+                            NativeBridge.yuv420ToRgba(
+                                img.planes[0].buffer, img.planes[0].rowStride,
+                                img.planes[1].buffer, img.planes[1].rowStride, img.planes[1].pixelStride,
+                                img.planes[2].buffer, img.planes[2].rowStride, img.planes[2].pixelStride,
+                                rawW, rawH,
+                                srcBuf
+                            )
+                        }
                         decodeNs += (System.nanoTime() - td0)
                         decoder.releaseOutputBuffer(outIdx, false)
 

@@ -30,14 +30,17 @@ object AiStudioClient {
     private const val KEY_PRESETS = "ai_saved_presets_json"
 
     val AVAILABLE_MODELS = listOf(
-        "gemini-2.5-flash",
-        "gemini-2.5-pro",
-        "gemini-2.0-flash"
+        "gemini-3.5-flash-lite",
+        "gemini-3.5-flash",
+        "gemini-3.5-pro",
+        "gemini-2.5-pro"
     )
+
+    private val DEPRECATED_MODELS = setOf("gemini-2.5-flash", "gemini-2.0-flash")
 
     data class Config(
         val apiKey: String = "",
-        val modelId: String = "gemini-2.5-flash",
+        val modelId: String = "gemini-3.5-flash-lite",
         val enabled: Boolean = false,
         val prompt: String = "Cinema crisp mastering: remove compression blocks, recover natural detail, balanced color"
     ) {
@@ -46,9 +49,14 @@ object AiStudioClient {
 
     fun loadConfig(context: Context): Config {
         val p = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val rawModel = (p.getString(KEY_MODEL, "gemini-3.5-flash-lite") ?: "gemini-3.5-flash-lite").trim()
+        val migratedModel = if (rawModel in DEPRECATED_MODELS || rawModel.isEmpty()) "gemini-3.5-flash-lite" else rawModel
+        if (migratedModel != rawModel) {
+            p.edit().putString(KEY_MODEL, migratedModel).apply()
+        }
         return Config(
             apiKey = p.getString(KEY_API, "") ?: "",
-            modelId = p.getString(KEY_MODEL, "gemini-2.5-flash") ?: "gemini-2.5-flash",
+            modelId = migratedModel,
             enabled = p.getBoolean(KEY_ENABLED, false),
             prompt = p.getString(KEY_PROMPT, Config().prompt) ?: Config().prompt
         )
@@ -58,17 +66,89 @@ object AiStudioClient {
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
             .edit()
             .putString(KEY_API, cfg.apiKey.trim())
-            .putString(KEY_MODEL, cfg.modelId.trim().ifEmpty { "gemini-2.5-flash" })
+            .putString(KEY_MODEL, cfg.modelId.trim().ifEmpty { "gemini-3.5-flash-lite" })
             .putBoolean(KEY_ENABLED, cfg.enabled)
             .putString(KEY_PROMPT, cfg.prompt)
             .apply()
     }
 
-    fun verifyKey(apiKey: String, modelId: String): Pair<Boolean, String> {
+    fun fetchAvailableModels(apiKey: String): List<String> {
         val cleanKey = apiKey.trim()
-        if (cleanKey.isEmpty()) return false to "Enter a Google AI Studio API key first."
+        if (cleanKey.isEmpty()) return AVAILABLE_MODELS
         return try {
-            val url = URL("https://generativelanguage.googleapis.com/v1beta/models/${modelId.trim()}:generateContent?key=$cleanKey")
+            val url = URL("https://generativelanguage.googleapis.com/v1beta/models?key=$cleanKey")
+            val conn = (url.openConnection() as HttpURLConnection).apply {
+                requestMethod = "GET"
+                connectTimeout = 10_000
+                readTimeout = 15_000
+            }
+            val code = conn.responseCode
+            if (code !in 200..299) {
+                conn.disconnect()
+                return AVAILABLE_MODELS
+            }
+            val text = conn.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+            conn.disconnect()
+            val arr = JSONObject(text).optJSONArray("models") ?: return AVAILABLE_MODELS
+            val discovered = mutableListOf<String>()
+            for (i in 0 until arr.length()) {
+                val m = arr.optJSONObject(i) ?: continue
+                val id = m.optString("name", "").removePrefix("models/")
+                val methods = m.optJSONArray("supportedGenerationMethods")
+                val supportsGen = (0 until (methods?.length() ?: 0)).any { methods?.optString(it) == "generateContent" }
+                if (supportsGen && id.startsWith("gemini-") && !id.contains("embedding") && !id.contains("aqa") && id !in DEPRECATED_MODELS) {
+                    discovered += id
+                }
+            }
+            val prioritized = discovered.sortedWith(
+                compareByDescending<String> { it.contains("3.5") }
+                    .thenByDescending { it.contains("flash-lite") }
+                    .thenByDescending { it.contains("flash") }
+            )
+            prioritized.take(6).ifEmpty { AVAILABLE_MODELS }
+        } catch (_: Throwable) {
+            AVAILABLE_MODELS
+        }
+    }
+
+    data class VerifyResult(
+        val ok: Boolean,
+        val message: String,
+        val activeModelId: String,
+        val models: List<String> = AVAILABLE_MODELS
+    )
+
+    fun verifyKeyAndDiscover(apiKey: String, requestedModelId: String): VerifyResult {
+        val cleanKey = apiKey.trim()
+        if (cleanKey.isEmpty()) return VerifyResult(false, "Enter a Google AI Studio API key first.", requestedModelId)
+        val liveModels = fetchAvailableModels(cleanKey)
+        val candidates = listOf(requestedModelId.trim(), "gemini-3.5-flash-lite", liveModels.firstOrNull() ?: "gemini-3.5-flash")
+            .filter { it.isNotEmpty() }
+            .distinct()
+
+        var lastErr = "Verification failed"
+        for (candidate in candidates) {
+            val (ok, msg) = verifyKeySingle(cleanKey, candidate)
+            if (ok) {
+                DiagnosticsExporter.log("ai_studio", "API key verified for $candidate")
+                return VerifyResult(true, "Connected ($candidate)", candidate, liveModels)
+            }
+            lastErr = msg
+            if (!msg.contains("no longer available", ignoreCase = true) && !msg.contains("not found", ignoreCase = true)) {
+                return VerifyResult(false, msg, requestedModelId, liveModels)
+            }
+        }
+        return VerifyResult(false, lastErr, requestedModelId, liveModels)
+    }
+
+    fun verifyKey(apiKey: String, modelId: String): Pair<Boolean, String> {
+        val res = verifyKeyAndDiscover(apiKey, modelId)
+        return res.ok to res.message
+    }
+
+    private fun verifyKeySingle(cleanKey: String, modelId: String): Pair<Boolean, String> {
+        return try {
+            val url = URL("https://generativelanguage.googleapis.com/v1beta/models/$modelId:generateContent?key=$cleanKey")
             val body = JSONObject().apply {
                 put(
                     "contents",
@@ -82,7 +162,6 @@ object AiStudioClient {
             }
             val (code, resp) = postJson(url, body.toString())
             if (code in 200..299) {
-                DiagnosticsExporter.log("ai_studio", "API key verified for $modelId")
                 true to "Connected ($modelId)"
             } else {
                 val errMsg = parseErrorMessage(resp) ?: "HTTP $code"
@@ -230,7 +309,6 @@ object AiStudioClient {
         }
 
         return try {
-            val url = URL("https://generativelanguage.googleapis.com/v1beta/models/${modelId.trim()}:generateContent?key=$cleanKey")
             val frameDesc = if (frames.size > 1) "${frames.size} sampled keyframes (start/mid/late)" else "this video frame"
             val instruction = """
 You are Mexxz Enhancer's video mastering vision AI. Inspect $frameDesc and the user's enhancement goal: "${userPrompt.ifBlank { "Balanced crisp 4K video restoration" }}".
@@ -250,7 +328,6 @@ Return ONLY a JSON object with exact keys:
   "recommendHdr": <boolean>
 }
             """.trimIndent()
-
             val parts = JSONArray().put(JSONObject().put("text", instruction))
             frames.forEach { b64 ->
                 parts.put(
@@ -271,19 +348,33 @@ Return ONLY a JSON object with exact keys:
                         .put("responseMimeType", "application/json")
                         .put("temperature", 0.2)
                 )
+                .toString()
 
-            val (code, resp) = postJson(url, payload.toString())
-            if (code !in 200..299) {
+            val tryModels = listOf(modelId.trim(), "gemini-3.5-flash-lite", "gemini-3.5-flash")
+                .filter { it.isNotEmpty() }
+                .distinct()
+
+            var lastErr = "AI Studio error"
+            for (candidate in tryModels) {
+                val url = URL("https://generativelanguage.googleapis.com/v1beta/models/$candidate:generateContent?key=$cleanKey")
+                val (code, resp) = postJson(url, payload)
+                if (code in 200..299) {
+                    return parseMasteringResponse(resp)
+                }
                 val errMsg = parseErrorMessage(resp) ?: "HTTP $code"
-                return AiMasteringResult(
-                    ok = false,
-                    critique = "",
-                    sliders = EnhancementSliders.AUTO_PRESET,
-                    error = "AI Studio error: $errMsg"
-                )
+                lastErr = "AI Studio error: $errMsg"
+                if (!errMsg.contains("no longer available", ignoreCase = true) &&
+                    !errMsg.contains("not found", ignoreCase = true)
+                ) {
+                    break
+                }
             }
-
-            parseMasteringResponse(resp)
+            AiMasteringResult(
+                ok = false,
+                critique = "",
+                sliders = EnhancementSliders.AUTO_PRESET,
+                error = lastErr
+            )
         } catch (t: Throwable) {
             AiMasteringResult(
                 ok = false,

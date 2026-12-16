@@ -26,6 +26,8 @@ class PreviewGlRenderer(
     @Volatile var saturation: Float = 1.0f
     @Volatile var hdrPreview: Boolean = false
     @Volatile var videoAspect: Float = 16f / 9f
+    @Volatile var cropScaleX: Float = 1f
+    @Volatile var cropScaleY: Float = 1f
 
     private var viewW = 1
     private var viewH = 1
@@ -36,6 +38,7 @@ class PreviewGlRenderer(
     private val stMatrix = FloatArray(16)
 
     private var uTexMatrixLoc = -1
+    private var uCropScaleLoc = -1
     private var uTexelSizeLoc = -1
     private var uSplitLoc = -1
     private var uModeLoc = -1
@@ -68,6 +71,7 @@ class PreviewGlRenderer(
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
         program = buildProgram(VERTEX_SHADER, FRAGMENT_SHADER)
         uTexMatrixLoc = GLES30.glGetUniformLocation(program, "uTexMatrix")
+        uCropScaleLoc = GLES30.glGetUniformLocation(program, "uCropScale")
         uTexelSizeLoc = GLES30.glGetUniformLocation(program, "uTexelSize")
         uSplitLoc = GLES30.glGetUniformLocation(program, "uSplit")
         uModeLoc = GLES30.glGetUniformLocation(program, "uMode")
@@ -136,6 +140,7 @@ class PreviewGlRenderer(
         GLES30.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, oesTexId)
 
         GLES30.glUniformMatrix4fv(uTexMatrixLoc, 1, false, stMatrix, 0)
+        GLES30.glUniform2f(uCropScaleLoc, cropScaleX.coerceIn(0.2f, 1f), cropScaleY.coerceIn(0.2f, 1f))
         GLES30.glUniform2f(uTexelSizeLoc, 1f / viewW.toFloat(), 1f / viewH.toFloat())
         GLES30.glUniform1f(uSplitLoc, splitPos.coerceIn(0f, 1f))
         GLES30.glUniform1i(
@@ -202,11 +207,13 @@ class PreviewGlRenderer(
 layout(location = 0) in vec2 aPos;
 layout(location = 1) in vec2 aUv;
 uniform mat4 uTexMatrix;
+uniform vec2 uCropScale;
 out vec2 vUv;
 out float vScreenX;
 void main() {
     gl_Position = vec4(aPos, 0.0, 1.0);
-    vUv = (uTexMatrix * vec4(aUv, 0.0, 1.0)).xy;
+    vec2 centeredUv = (aUv - 0.5) * uCropScale + 0.5;
+    vUv = (uTexMatrix * vec4(centeredUv, 0.0, 1.0)).xy;
     vScreenX = aPos.x * 0.5 + 0.5;
 }
 """

@@ -109,4 +109,10 @@ object NativeBridge {
         uBuf: ByteBuffer, uRowStride: Int, uPixelStride: Int,
         vBuf: ByteBuffer, vRowStride: Int, vPixelStride: Int
     )
+
+    external fun cropRgba(
+        srcRgba: ByteBuffer, srcW: Int, srcH: Int,
+        cropX: Int, cropY: Int, cropW: Int, cropH: Int,
+        dstRgba: ByteBuffer
+    )
 }

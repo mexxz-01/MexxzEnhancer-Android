@@ -3,6 +3,7 @@ package com.mexxz.enhancer.app
 import android.media.MediaCodecInfo
 import android.media.MediaFormat
 import com.mexxz.enhancer.model.OutputFormatPreset
+import com.mexxz.enhancer.model.ScaleAspectMode
 import com.mexxz.enhancer.model.UpscaleTarget
 import kotlin.math.max
 import kotlin.math.min
@@ -14,21 +15,60 @@ object FormatPresets {
 
     fun even(v: Int): Int = max(2, v and 1.inv())
 
+    fun computeCropRect(
+        srcW: Int,
+        srcH: Int,
+        aspectMode: ScaleAspectMode
+    ): IntArray {
+        if (srcW <= 0 || srcH <= 0) return intArrayOf(0, 0, srcW, srcH)
+        val targetRatio = aspectMode.ratio ?: return intArrayOf(0, 0, even(srcW), even(srcH))
+        val curRatio = srcW.toFloat() / srcH.toFloat()
+        var cropW = srcW
+        var cropH = srcH
+        if (kotlin.math.abs(curRatio - targetRatio) > 0.01f) {
+            if (curRatio > targetRatio) {
+                cropW = even((srcH * targetRatio).roundToInt()).coerceIn(2, srcW)
+            } else {
+                cropH = even((srcW / targetRatio).roundToInt()).coerceIn(2, srcH)
+            }
+        }
+        val cropX = ((srcW - cropW) / 2) and 1.inv()
+        val cropY = ((srcH - cropH) / 2) and 1.inv()
+        return intArrayOf(cropX.coerceAtLeast(0), cropY.coerceAtLeast(0), even(cropW), even(cropH))
+    }
+
     fun computeTargetDimensions(
         srcW: Int,
         srcH: Int,
         target: UpscaleTarget,
+        aspectMode: ScaleAspectMode = ScaleAspectMode.SOURCE,
         maxLongSide: Int = 4096
     ): Pair<Int, Int> {
         if (srcW <= 0 || srcH <= 0) return 1920 to 1080
+        val crop = computeCropRect(srcW, srcH, aspectMode)
+        val effW = crop[2]
+        val effH = crop[3]
         val scale = if (target.shortSidePx != null) {
-            val shortSide = min(srcW, srcH).toFloat()
+            val shortSide = min(effW, effH).toFloat()
             target.shortSidePx.toFloat() / shortSide
         } else {
             target.scale
         }
-        var outW = (srcW * scale).roundToInt()
-        var outH = (srcH * scale).roundToInt()
+        val exactRatio = aspectMode.ratio
+        var outW: Int
+        var outH: Int
+        if (exactRatio != null) {
+            if (exactRatio >= 1f) {
+                outH = (effH * scale).roundToInt()
+                outW = (outH * exactRatio).roundToInt()
+            } else {
+                outW = (effW * scale).roundToInt()
+                outH = (outW / exactRatio).roundToInt()
+            }
+        } else {
+            outW = (effW * scale).roundToInt()
+            outH = (effH * scale).roundToInt()
+        }
 
         val longSide = max(outW, outH)
         if (longSide > maxLongSide) {

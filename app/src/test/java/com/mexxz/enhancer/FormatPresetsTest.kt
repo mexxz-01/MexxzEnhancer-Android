@@ -5,6 +5,7 @@ import com.mexxz.enhancer.app.AppUpdater
 import com.mexxz.enhancer.app.FormatPresets
 import com.mexxz.enhancer.model.EnhancementSliders
 import com.mexxz.enhancer.model.OutputFormatPreset
+import com.mexxz.enhancer.model.ScaleAspectMode
 import com.mexxz.enhancer.model.UpscaleTarget
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -31,10 +32,14 @@ class FormatPresetsTest {
         assertEquals(2160, pw)
         assertEquals(3840, ph)
 
-        // Exact downscale/resolution target e.g. 1080p -> 720p
-        val (dw, dh) = FormatPresets.computeTargetDimensions(1920, 1080, UpscaleTarget.P720)
-        assertEquals(1280, dw)
-        assertEquals(720, dh)
+        // Square 1080x1080 cropped cleanly to 16:9 1080p / 4K
+        val (crop16w, crop16h) = FormatPresets.computeTargetDimensions(1080, 1080, UpscaleTarget.P1080, ScaleAspectMode.RATIO_16_9)
+        assertEquals(1920, crop16w)
+        assertEquals(1080, crop16h)
+
+        val (crop4kw, crop4kh) = FormatPresets.computeTargetDimensions(1080, 1080, UpscaleTarget.P2160, ScaleAspectMode.RATIO_16_9)
+        assertEquals(3840, crop4kw)
+        assertEquals(2160, crop4kh)
     }
 
     @Test
