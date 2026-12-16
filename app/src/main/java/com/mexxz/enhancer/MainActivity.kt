@@ -227,7 +227,12 @@ class MainActivity : ComponentActivity() {
             }
             Intent.ACTION_VIEW -> {
                 val d = intent.data
-                if (d != null && !d.scheme.equals("mexxz", ignoreCase = true) && !d.scheme.equals("com.mexxz.enhancer", ignoreCase = true)) d else null
+                val s = d?.scheme.orEmpty()
+                if (d != null &&
+                    !s.equals("mexxz", ignoreCase = true) &&
+                    !s.equals("com.mexxz.enhancer", ignoreCase = true) &&
+                    !s.startsWith("com.googleusercontent.apps.", ignoreCase = true)
+                ) d else null
             }
             else -> null
         }

@@ -97,9 +97,7 @@ fun AuthScreen(
     val state by vm.authState.collectAsState()
     val avatarBmp by vm.avatarBitmap.collectAsState()
 
-    var showSetup by remember(state.oauthConfig) {
-        mutableStateOf(state.oauthConfig.googleClientId.isBlank() && state.oauthConfig.discordClientId.isBlank())
-    }
+    var showSetup by remember { mutableStateOf(false) }
     var googleIdInput by remember(state.oauthConfig.googleClientId) { mutableStateOf(state.oauthConfig.googleClientId) }
     var discordIdInput by remember(state.oauthConfig.discordClientId) { mutableStateOf(state.oauthConfig.discordClientId) }
     var copyNote by remember { mutableStateOf("") }
@@ -390,9 +388,10 @@ fun AuthScreen(
                     )
                     RedirectCopyRow(
                         label = "Google Redirect URI",
-                        uri = PkceOAuthProtocol.GOOGLE_REDIRECT_URI,
+                        uri = PkceOAuthProtocol.googleRedirectUriForClient(googleIdInput),
                         onCopy = {
-                            clipboard.setText(AnnotatedString(PkceOAuthProtocol.GOOGLE_REDIRECT_URI))
+                            val u = PkceOAuthProtocol.googleRedirectUriForClient(googleIdInput)
+                            clipboard.setText(AnnotatedString(u))
                             copyNote = "Copied Google redirect URI"
                         }
                     )

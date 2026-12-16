@@ -172,7 +172,7 @@ class AuthManager @Inject constructor(
         val challenge = PkceOAuthProtocol.computeCodeChallengeS256(verifier)
         val state = PkceOAuthProtocol.generateState()
         val redirectUri = when (provider) {
-            AuthProvider.GOOGLE -> PkceOAuthProtocol.GOOGLE_REDIRECT_URI
+            AuthProvider.GOOGLE -> PkceOAuthProtocol.googleRedirectUriForClient(clientId)
             AuthProvider.DISCORD -> PkceOAuthProtocol.DISCORD_REDIRECT_URI
             AuthProvider.GUEST -> return
         }

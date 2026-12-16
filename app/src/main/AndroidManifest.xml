@@ -47,6 +47,7 @@
                 <category android:name="android.intent.category.BROWSABLE" />
                 <data android:scheme="mexxz" />
                 <data android:scheme="com.mexxz.enhancer" />
+                <data android:scheme="com.googleusercontent.apps.208247522726-0r12q25edo0efe9q6baebjecjrcsl2kr" />
             </intent-filter>
 
             <!-- External Share -> Edit Photo or Video in Mexxz Enhancer -->

@@ -33,6 +33,10 @@ class AuthCoreTests {
         assertTrue(gUrl.contains("code_challenge=ch_abc"))
         assertTrue(gUrl.contains("code_challenge_method=S256"))
         assertTrue(gUrl.contains("state=st_g"))
+        assertEquals(
+            "com.googleusercontent.apps.12345:/oauth2redirect",
+            PkceOAuthProtocol.googleRedirectUriForClient("12345.apps.googleusercontent.com")
+        )
 
         val dUrl = PkceOAuthProtocol.buildAuthorizeUrl(
             provider = AuthProvider.DISCORD,
@@ -43,7 +47,7 @@ class AuthCoreTests {
         assertTrue(dUrl.startsWith("https://discord.com/oauth2/authorize"))
         assertTrue(dUrl.contains("scope=identify+email") || dUrl.contains("scope=identify%20email"))
 
-        val gCb = PkceOAuthProtocol.parseCallbackUri("com.mexxz.enhancer:/oauth2redirect?code=g_code&state=st_g")
+        val gCb = PkceOAuthProtocol.parseCallbackUri("com.googleusercontent.apps.12345:/oauth2redirect?code=g_code&state=st_g")
         assertNotNull(gCb)
         assertEquals(AuthProvider.GOOGLE, gCb?.provider)
         assertEquals("g_code", gCb?.code)

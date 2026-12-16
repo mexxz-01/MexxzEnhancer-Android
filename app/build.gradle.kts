@@ -24,8 +24,8 @@ android {
         applicationId = "com.mexxz.enhancer"
         minSdk = 24
         targetSdk = 35
-        versionCode = 43
-        versionName = "4.2.0"
+        versionCode = 44
+        versionName = "4.2.1"
 
         val googleCid = (keystoreProps.getProperty("MEXXZ_GOOGLE_CLIENT_ID")
             ?: project.findProperty("MEXXZ_GOOGLE_CLIENT_ID")?.toString() ?: "")

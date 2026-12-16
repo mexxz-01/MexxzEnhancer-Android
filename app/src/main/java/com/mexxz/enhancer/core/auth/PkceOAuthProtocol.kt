@@ -86,6 +86,16 @@ object PkceOAuthProtocol {
         return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes)
     }
 
+    fun googleRedirectUriForClient(clientId: String): String {
+        val clean = clientId.trim()
+        val prefix = clean.removeSuffix(".apps.googleusercontent.com")
+        return if (prefix.isNotBlank() && prefix != clean) {
+            "com.googleusercontent.apps.$prefix:/oauth2redirect"
+        } else {
+            GOOGLE_REDIRECT_URI
+        }
+    }
+
     fun buildAuthorizeUrl(
         provider: AuthProvider,
         clientId: String,
@@ -97,7 +107,7 @@ object PkceOAuthProtocol {
         val (endpoint, redirect, scope, extra) = when (provider) {
             AuthProvider.GOOGLE -> Quad(
                 GOOGLE_AUTH_ENDPOINT,
-                GOOGLE_REDIRECT_URI,
+                googleRedirectUriForClient(cleanId),
                 "openid email profile",
                 "&access_type=offline&prompt=consent"
             )
@@ -125,7 +135,8 @@ object PkceOAuthProtocol {
     fun parseCallbackUri(uriString: String): OAuthCallbackResult? {
         val uri = runCatching { URI(uriString) }.getOrNull() ?: return null
         val provider = when {
-            uri.scheme.equals("com.mexxz.enhancer", ignoreCase = true) &&
+            (uri.scheme.equals("com.mexxz.enhancer", ignoreCase = true) ||
+                uri.scheme.orEmpty().startsWith("com.googleusercontent.apps.", ignoreCase = true)) &&
                 uri.path?.trim('/') == "oauth2redirect" -> AuthProvider.GOOGLE
             uri.scheme.equals("mexxz", ignoreCase = true) && uri.host.equals("auth", ignoreCase = true) -> {
                 when (uri.path?.trim('/')) {
