@@ -5,37 +5,34 @@
     android:viewportWidth="108"
     android:viewportHeight="108">
 
-    <!-- Claude-inspired organic warm terracotta & sunset paint spots -->
+    <!-- Ambient crimson & cyan studio glow -->
     <path
-        android:fillColor="#D97757"
-        android:fillAlpha="0.30"
-        android:pathData="M24,38 C20,25 36,18 47,26 C57,33 53,50 38,52 C28,53 26,46 24,38 Z" />
-    <path
-        android:fillColor="#E98A56"
-        android:fillAlpha="0.26"
-        android:pathData="M62,25 C71,19 86,25 85,39 C84,50 69,53 61,44 C55,37 56,29 62,25 Z" />
-    <path
-        android:fillColor="#D97757"
-        android:fillAlpha="0.24"
-        android:pathData="M56,64 C66,57 86,62 84,76 C82,87 65,91 56,82 C50,76 50,68 56,64 Z" />
+        android:fillColor="#E11D48"
+        android:fillAlpha="0.28"
+        android:pathData="M54,18 A36,36 0 1,1 54,90 A36,36 0 1,1 54,18 Z" />
     <path
         android:fillColor="#38BDF8"
-        android:fillAlpha="0.20"
-        android:pathData="M23,66 C28,58 43,60 44,72 C45,82 32,89 24,82 C19,77 20,71 23,66 Z" />
-    <path
-        android:fillColor="#D97757"
-        android:fillAlpha="0.45"
-        android:pathData="M78,52 A3.5,3.5 0 1,1 78,59 A3.5,3.5 0 1,1 78,52 Z" />
-    <path
-        android:fillColor="#F59E0B"
-        android:fillAlpha="0.38"
-        android:pathData="M28,53 A2.6,2.6 0 1,1 28,58.2 A2.6,2.6 0 1,1 28,53 Z" />
+        android:fillAlpha="0.22"
+        android:pathData="M54,28 A26,26 0 1,1 54,80 A26,26 0 1,1 54,28 Z" />
 
-    <!-- Big bold CapCut-inspired obsidian M (clean split-ribbon geometry) -->
+    <!-- Rounded inner glass emblem -->
     <path
-        android:fillColor="#0B0D12"
-        android:pathData="M27,76 L27,32 L40,32 L54,52 L48,62 L38,48 L38,76 Z" />
+        android:fillColor="#0F172A"
+        android:strokeWidth="2.4"
+        android:strokeColor="#38BDF8"
+        android:strokeAlpha="0.85"
+        android:pathData="M34,26 L74,26 C78.4,26 82,29.6 82,34 L82,74 C82,78.4 78.4,82 74,82 L34,82 C29.6,82 26,78.4 26,74 L26,34 C26,29.6 29.6,26 34,26 Z" />
+
+    <!-- Bold split-ribbon M mark (white + crimson accent) -->
     <path
-        android:fillColor="#0B0D12"
-        android:pathData="M81,76 L70,76 L70,48 L54,71 L47,61 L68,32 L81,32 Z" />
+        android:fillColor="#FFFFFF"
+        android:pathData="M34,71 L34,37 L44,37 L54,52 L49.5,59.5 L42.5,49 L42.5,71 Z" />
+    <path
+        android:fillColor="#FB7185"
+        android:pathData="M74,71 L65.5,71 L65.5,49 L54,66.5 L48.5,58.5 L64,37 L74,37 Z" />
+
+    <!-- AI 4-point sparkle badge -->
+    <path
+        android:fillColor="#38BDF8"
+        android:pathData="M72,22 L74,27 L79,29 L74,31 L72,36 L70,31 L65,29 L70,27 Z" />
 </vector>

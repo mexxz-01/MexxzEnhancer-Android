@@ -1,10 +1,16 @@
 package com.mexxz.enhancer
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
+import android.provider.Settings
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.result.PickVisualMediaRequest
@@ -20,7 +26,9 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
@@ -34,6 +42,9 @@ import com.mexxz.enhancer.feature.home.HomeQuickTool
 import com.mexxz.enhancer.feature.home.HomeScreen
 import com.mexxz.enhancer.feature.settings.SettingsScreen
 import com.mexxz.enhancer.feature.subscription.PaywallScreen
+import com.mexxz.enhancer.ui.components.OpeningSplashOverlay
+import com.mexxz.enhancer.ui.components.PermissionHealth
+import com.mexxz.enhancer.ui.components.PermissionSetupCard
 import com.mexxz.enhancer.ui.components.StudioUpdateDialog
 import com.mexxz.enhancer.ui.theme.MexxzBg
 import com.mexxz.enhancer.ui.theme.MexxzEnhancerTheme
@@ -46,6 +57,9 @@ class MainActivity : ComponentActivity() {
     private var pendingNavigateToEditor by mutableStateOf(false)
     private var pendingInitialTab by mutableIntStateOf(0)
     private var pendingTemplate: StudioTemplatePreset? = null
+    private var permissionHealth by mutableStateOf(PermissionHealth())
+    private var promptedBatteryThisSession = false
+    private var showPermCard by mutableStateOf(true)
 
     private val photoVideoPicker = registerForActivityResult(
         ActivityResultContracts.PickVisualMedia()
@@ -61,26 +75,26 @@ class MainActivity : ComponentActivity() {
 
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
-    ) { _ -> }
+    ) { _ ->
+        refreshPermissionHealth()
+        if (!permissionHealth.batteryUnrestricted && !promptedBatteryThisSession) {
+            promptedBatteryThisSession = true
+            requestBatteryUnrestricted()
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
-        val perms = mutableListOf<String>()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            perms += Manifest.permission.READ_MEDIA_VIDEO
-            perms += Manifest.permission.READ_MEDIA_IMAGES
-            perms += Manifest.permission.POST_NOTIFICATIONS
-        } else {
-            perms += Manifest.permission.READ_EXTERNAL_STORAGE
-        }
-        permissionLauncher.launch(perms.toTypedArray())
+        refreshPermissionHealth()
+        requestStorageAndNotificationPermissions()
 
         dispatchIncomingIntent(intent)
 
         setContent {
             MexxzEnhancerTheme {
                 val navController = rememberNavController()
+                var showOpeningSplash by rememberSaveable { mutableStateOf(true) }
                 val drafts by vm.drafts.collectAsState()
                 val entitlement by vm.entitlement.collectAsState()
                 val gpu by vm.gpuCaps.collectAsState()
@@ -199,7 +213,118 @@ class MainActivity : ComponentActivity() {
                             onUpdateNow = { vm.startUpdateDownload() }
                         )
                     }
+
+                    if (!showOpeningSplash && showPermCard && !permissionHealth.allGranted) {
+                        PermissionSetupCard(
+                            health = permissionHealth,
+                            onNotificationsClick = ::openOrRequestNotificationPermission,
+                            onStorageClick = ::requestStorageAndNotificationPermissions,
+                            onBatteryClick = ::requestBatteryUnrestricted,
+                            onDismiss = { showPermCard = false },
+                            modifier = Modifier.align(Alignment.BottomCenter)
+                        )
+                    }
+
+                    OpeningSplashOverlay(
+                        visible = showOpeningSplash,
+                        onFinished = { showOpeningSplash = false }
+                    )
                 }
+            }
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        refreshPermissionHealth()
+    }
+
+    private fun refreshPermissionHealth() {
+        val notificationsGranted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) ==
+                PackageManager.PERMISSION_GRANTED &&
+                NotificationManagerCompat.from(this).areNotificationsEnabled()
+        } else {
+            NotificationManagerCompat.from(this).areNotificationsEnabled()
+        }
+
+        val storageGranted = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            ContextCompat.checkSelfPermission(this, Manifest.permission.READ_MEDIA_VIDEO) ==
+                PackageManager.PERMISSION_GRANTED &&
+                ContextCompat.checkSelfPermission(this, Manifest.permission.READ_MEDIA_IMAGES) ==
+                PackageManager.PERMISSION_GRANTED
+        } else {
+            ContextCompat.checkSelfPermission(this, Manifest.permission.READ_EXTERNAL_STORAGE) ==
+                PackageManager.PERMISSION_GRANTED
+        }
+
+        val pm = getSystemService(PowerManager::class.java)
+        val batteryUnrestricted = pm?.isIgnoringBatteryOptimizations(packageName) ?: true
+
+        permissionHealth = PermissionHealth(
+            notificationsGranted = notificationsGranted,
+            storageGranted = storageGranted,
+            batteryUnrestricted = batteryUnrestricted
+        )
+    }
+
+    private fun requestStorageAndNotificationPermissions() {
+        val perms = mutableListOf<String>()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_MEDIA_VIDEO) != PackageManager.PERMISSION_GRANTED) {
+                perms += Manifest.permission.READ_MEDIA_VIDEO
+            }
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_MEDIA_IMAGES) != PackageManager.PERMISSION_GRANTED) {
+                perms += Manifest.permission.READ_MEDIA_IMAGES
+            }
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                perms += Manifest.permission.POST_NOTIFICATIONS
+            }
+        } else {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.READ_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
+                perms += Manifest.permission.READ_EXTERNAL_STORAGE
+            }
+        }
+        if (perms.isNotEmpty()) {
+            permissionLauncher.launch(perms.toTypedArray())
+        } else if (!permissionHealth.batteryUnrestricted && !promptedBatteryThisSession) {
+            promptedBatteryThisSession = true
+            requestBatteryUnrestricted()
+        }
+    }
+
+    private fun openOrRequestNotificationPermission() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            permissionLauncher.launch(arrayOf(Manifest.permission.POST_NOTIFICATIONS))
+        } else {
+            runCatching {
+                startActivity(
+                    Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+                        putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+                    }
+                )
+            }
+        }
+    }
+
+    @SuppressLint("BatteryLife")
+    private fun requestBatteryUnrestricted() {
+        val pm = getSystemService(PowerManager::class.java)
+        if (pm != null && pm.isIgnoringBatteryOptimizations(packageName)) {
+            refreshPermissionHealth()
+            return
+        }
+        runCatching {
+            startActivity(
+                Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
+                    data = Uri.parse("package:$packageName")
+                }
+            )
+        }.onFailure {
+            runCatching {
+                startActivity(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
             }
         }
     }

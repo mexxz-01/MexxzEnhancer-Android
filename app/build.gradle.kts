@@ -24,8 +24,8 @@ android {
         applicationId = "com.mexxz.enhancer"
         minSdk = 24
         targetSdk = 35
-        versionCode = 44
-        versionName = "4.2.1"
+        versionCode = 45
+        versionName = "4.3.0"
 
         val googleCid = (keystoreProps.getProperty("MEXXZ_GOOGLE_CLIENT_ID")
             ?: project.findProperty("MEXXZ_GOOGLE_CLIENT_ID")?.toString() ?: "")
@@ -73,7 +73,7 @@ android {
 
     signingConfigs {
         create("release") {
-            enableV1Signing = true
+            enableV1Signing = false
             enableV2Signing = true
             enableV3Signing = true
             val storeFilePath = keystoreProps.getProperty("storeFile")
@@ -83,11 +83,9 @@ android {
                 keyAlias = keystoreProps.getProperty("keyAlias")
                 keyPassword = keystoreProps.getProperty("keyPassword")
             } else {
-                val debugCfg = signingConfigs.getByName("debug")
-                storeFile = debugCfg.storeFile
-                storePassword = debugCfg.storePassword
-                keyAlias = debugCfg.keyAlias
-                keyPassword = debugCfg.keyPassword
+                throw GradleException(
+                    "Release signing requires keystore.properties and a valid release keystore file."
+                )
             }
         }
     }
